@@ -1,0 +1,14 @@
+{
+  "types": [
+    "Step", "Ingredient", "Constraint", "Risk", "Outcome"
+  ],
+
+  "containment_defaults": [
+    { "parent": "*", "child": "Step",       "relation": "requires" },
+    { "parent": "*", "child": "Ingredient", "relation": "uses" },
+    { "parent": "*", "child": "Constraint", "relation": "constrained_by" },
+    { "parent": "*", "child": "Risk",       "relation": "threatens" },
+    { "parent": "*", "child": "Outcome",    "relation": "yields" },
+    { "parent": "*", "child": "*",          "relation": "contains" }
+  ]
+}

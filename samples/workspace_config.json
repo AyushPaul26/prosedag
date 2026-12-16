@@ -1,0 +1,14 @@
+{
+  "types": ["Decision", "Requirement", "Risk", "Mitigation", "Invariant", "Scope"],
+  "qualifiers": {
+    "Requirement": ["Derivable", "Functional", "Non-Functional"]
+  },
+  "relations": ["constrains", "mitigates", "relies_on", "threatens"],
+  "containment_defaults": [
+    { "parent": "Decision", "child": "Risk", "relation": "threatened_by" },
+    { "parent": "Decision", "child": "Mitigation", "relation": "mitigated_by" },
+    { "parent": "Risk", "child": "Mitigation", "relation": "mitigated_by" },
+    { "parent": "*", "child": "Scope", "relation": "qualified_by" },
+    { "parent": "*", "child": "*", "relation": "contains" }
+  ]
+}

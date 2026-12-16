@@ -1,0 +1,14 @@
+{
+  "types": [
+    "Goal", "Strategy", "Claim", "Evidence", "Context"
+  ],
+
+  "containment_defaults": [
+    { "parent": "*", "child": "Goal",     "relation": "decomposes_to" },
+    { "parent": "*", "child": "Strategy", "relation": "addressed_by" },
+    { "parent": "*", "child": "Claim",    "relation": "substantiated_by" },
+    { "parent": "*", "child": "Evidence", "relation": "supported_by" },
+    { "parent": "*", "child": "Context",  "relation": "in_context_of" },
+    { "parent": "*", "child": "*",        "relation": "contains" }
+  ]
+}

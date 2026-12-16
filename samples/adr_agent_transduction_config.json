@@ -1,0 +1,18 @@
+{
+  "types": [
+    "Goal", "Decision", "Risk", "Mitigation", "Requirement", "Evidence",
+    "Claim", "Constraint", "Question"
+  ],
+
+  "containment_defaults": [
+    { "parent": "*", "child": "Decision",    "relation": "implements" },
+    { "parent": "*", "child": "Risk",        "relation": "threatens" },
+    { "parent": "*", "child": "Mitigation",  "relation": "mitigates" },
+    { "parent": "*", "child": "Requirement", "relation": "satisfies" },
+    { "parent": "*", "child": "Evidence",    "relation": "supports" },
+    { "parent": "*", "child": "Claim",       "relation": "supports" },
+    { "parent": "*", "child": "Constraint",  "relation": "qualifies" },
+    { "parent": "*", "child": "Question",    "relation": "raises" },
+    { "parent": "*", "child": "*",           "relation": "contains" }
+  ]
+}

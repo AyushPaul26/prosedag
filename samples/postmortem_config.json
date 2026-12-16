@@ -1,0 +1,12 @@
+{
+  "types": ["Claim", "Argument", "Requirement", "Closure"],
+  "qualifiers": {
+    "Requirement": ["Derivable", "Functional", "Non-Functional"]
+  },
+  "relations": ["causes", "contributes", "damps", "hardens", "validates"],
+  "containment_defaults": [
+    { "parent": "Claim", "child": "Argument", "relation": "supported_by" },
+    { "parent": "*", "child": "Closure", "relation": "defended_by" },
+    { "parent": "*", "child": "*", "relation": "contains" }
+  ]
+}

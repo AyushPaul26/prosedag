@@ -1,0 +1,15 @@
+{
+  "types": ["Claim", "Argument", "Requirement", "Sub-question", "Scope", "Closure"],
+  "qualifiers": {
+    "Sub-question": ["Empirical", "Formal", "Conceptual", "Derivable", "Design"],
+    "Requirement": ["Derivable", "Functional", "Non-Functional"]
+  },
+  "relations": ["challenges", "qualifies", "validates"],
+  "containment_defaults": [
+    { "parent": "Claim", "child": "Argument", "relation": "supported_by" },
+    { "parent": "*", "child": "Sub-question", "relation": "probed_by" },
+    { "parent": "*", "child": "Scope", "relation": "qualified_by" },
+    { "parent": "*", "child": "Closure", "relation": "defended_by" },
+    { "parent": "*", "child": "*", "relation": "contains" }
+  ]
+}

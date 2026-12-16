@@ -1,0 +1,58 @@
+{
+  "types": [
+    "Goal",
+    "Claim",
+    "Decision",
+    "Risk",
+    "Constraint",
+    "Evidence",
+    "Requirement",
+    "Sub-question",
+    "Argument",
+    "Scope",
+    "Closure",
+    "Mitigation",
+    "Invariant"
+  ],
+  "qualifiers": {
+    "Sub-question": ["Empirical", "Formal", "Conceptual", "Derivable", "Design"],
+    "Requirement": ["Derivable", "Formal", "Functional", "Non-Functional"]
+  },
+  "relations": [
+    "supports",
+    "refutes",
+    "depends_on",
+    "implements",
+    "mitigates",
+    "threatens",
+    "satisfies",
+    "resolves",
+    "qualifies",
+    "contains",
+    "constrains",
+    "defended_by",
+    "supported_by",
+    "realized_by",
+    "threatened_by",
+    "constrained_by",
+    "mitigated_by",
+    "probed_by",
+    "implemented_by",
+    "qualified_by"
+  ],
+  "containment_defaults": [
+    { "parent": "Goal",     "child": "Decision",     "relation": "realized_by" },
+    { "parent": "Goal",     "child": "Claim",        "relation": "supported_by" },
+    { "parent": "Decision", "child": "Risk",         "relation": "threatened_by" },
+    { "parent": "Decision", "child": "Evidence",     "relation": "supported_by" },
+    { "parent": "Decision", "child": "Constraint",   "relation": "constrained_by" },
+    { "parent": "Decision", "child": "Mitigation",   "relation": "mitigated_by" },
+    { "parent": "Claim",    "child": "Evidence",     "relation": "supported_by" },
+    { "parent": "Claim",    "child": "Argument",     "relation": "supported_by" },
+    { "parent": "Risk",     "child": "Mitigation",   "relation": "mitigated_by" },
+    { "parent": "*",        "child": "Sub-question", "relation": "probed_by" },
+    { "parent": "*",        "child": "Scope",        "relation": "qualified_by" },
+    { "parent": "*",        "child": "Closure",      "relation": "defended_by" },
+    { "parent": "*",        "child": "*",            "relation": "contains" }
+  ]
+}
