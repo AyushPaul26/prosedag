@@ -149,9 +149,24 @@ _REPO_PATH = re.compile(
 _LINE_REFERENCE = re.compile(r"(?::\d+(?:-\d+)?|#L\d+(?:-L?\d+)?)$")
 # A call in a code span: `engine.build(ir)`, `Graph.find_cycle()`.
 _CALL = re.compile(r"^([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\(.*\)")
-# Called names that are not proseDAG's: a Python builtin, pytest's marker, and
-# the illustrative state machine's frames in spec section 4.
-_FOREIGN_CALLS = frozenset({"len", "xfail", "pytest.mark.xfail", "Frame"})
+# Called names that are not proseDAG's: Python builtins/stdlib helpers, pytest
+# helpers (including those cited in docs/code_audit_criteria.md), and the
+# illustrative state machine's frames in spec section 4.
+_FOREIGN_CALLS = frozenset(
+    {
+        "len",
+        "set",
+        "field",
+        "copy.deepcopy",
+        "text.replace",
+        "ep.load",
+        "xfail",
+        "pytest.mark.xfail",
+        "pytest.xfail",
+        "pytest.skip",
+        "Frame",
+    }
+)
 _SHELL_LANGUAGES = frozenset({"bash", "sh", "shell", "console"})
 # A word: plain text, an escaped character and quoted parts, in any order.
 _SHELL_WORD = r"""(?:[^\s;|&()<>"'\\]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+"""

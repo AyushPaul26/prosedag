@@ -37,7 +37,7 @@
 
 Apply this document when you are asked to audit a module, review a change, or verify that a parser, engine routine, formatter or CLI path meets the proseDAG quality standard. It is the adversarial complement to the spec (`docs/specification.md`) and `docs/architecture.md`: it tells you what to look for, how to classify it, and how to report it.
 
-**Scope:** Apply R1-R12 to every Python file in the repository except `scripts/dag_query.py`, which is generated - audit its sources in `prosedag/` instead, and apply only P6 to the generated file. Apply P1-P8 additionally where each rule's *Applies to* line says.
+**Scope:** Apply R1-R12 to every Python file in the repository except `standalone/prosedag_cli.py`, which is generated - audit its sources in `prosedag/` instead, and apply only P6 to the generated file. Apply P1-P8 additionally where each rule's *Applies to* line says.
 
 **Conflict handling:** If applying a rule would add unnecessary complexity or violate a stated non-goal in `docs/roadmap.md` (small core, stdlib + markdown-it-py only), stop. Name the conflict explicitly and ask before forcing a refactor.
 
@@ -206,7 +206,7 @@ The audit protocol verifies findings by text search. Code that defeats grep corr
 
 *Identifiers - MINOR:*
 - No Unicode characters in any Python identifier. (Enforced: Ruff PLC2401 and `tests/meta/test_unicode_hygiene.py`.)
-- No ad-hoc abbreviations that collide with domain names in search or error messages (e.g. a subparser bound to `lnt` next to a function `lint`). The accepted short forms are `ir`, `dag`, `cfg`, `attr`, `nid`, `tok`; anything else is spelled out.
+- No ad-hoc abbreviations that collide with domain names in search or error messages (e.g. a vowel-stripped subparser abbreviation next to a function `lint`). The accepted short forms are `ir`, `dag`, `cfg`, `attr`, `nid`, `tok`; anything else is spelled out.
 
 *Comments and docstrings - MINOR, case-by-case:*
 - In prose, prefer the ASCII form a reader would type: `->`, `<=`, `!=`, `-`.
@@ -214,7 +214,7 @@ The audit protocol verifies findings by text search. Code that defeats grep corr
 - Invisible and bidi control characters are banned everywhere (enforced by `tests/meta/test_unicode_hygiene.py`).
 - A permitted mathematical symbol must carry a parenthetical gloss: `⊆ (subset of)`.
 
-*Spec citations:* Code, tests and docs cite the spec by stable rule ID plus slug (e.g. `S9 [supersession]`, `F6 [cross-boundary-edge]`), never by bare section number (`§4.4`), which changes when the spec is reorganised. The spec registry (`local_docs/archived/pass1/naming_and_spec_cleanup.md` Part B) has landed, so a bare `§` citation is a finding.
+*Spec citations:* Code, tests and docs cite the spec by stable rule ID plus slug (e.g. `S9 [supersession]`, `F6 [cross-boundary-edge]`), never by bare section number (such as section 4.4), which changes when the spec is reorganised. The spec registry (`local_docs/archived/pass1/naming_and_spec_cleanup.md` Part B) has landed, so a bare section-sign citation is a finding.
 
 *Volatile line references:* Comments documenting invariants or cross-checks must reference semantic targets (function names, rule IDs), never source line numbers (**MINOR**).
 
@@ -241,6 +241,7 @@ Every row is also scanned by `tests/meta/test_doc_examples.py` (fenced `markdown
 | `docs/agent_annotation_guide.md` | annotating agent | prompt for converting prose | `tests/meta/test_docs_guards.py` (codes it names are in the spec; backticked paths and calls exist; shell CLI lines match the manifest); prose reviewed by hand |
 | `docs/roadmap.md` | user and maintainer | vision, non-goals, planned features | reviewed by hand (its commands and API are planned, so the path and CLI guards skip it) |
 | `docs/testing.md` | contributor | running and listing the tests, fixture schema and notes | `tests/meta/test_docs_guards.py` (backticked paths and calls exist; shell CLI lines match the manifest); prose reviewed by hand |
+| `docs/code_audit_criteria.md` | AI agent / reviewer | adversarial review protocol (R1-R13, P1-P8) and enforcement status | `tests/meta/test_docs_guards.py` (backticked paths and calls exist; shell CLI lines match the manifest); prose reviewed by hand |
 
 ---
 
@@ -270,11 +271,11 @@ The linter reports near-misses of the grammar the parser accepts. It must obtain
 
 **P5 [`code-isolation`] - Code and frontmatter are invisible to the graph (extends R7).**
 *Applies to:* `prosedag/parsers/`, `prosedag/linter.py`.
-Fenced and indented code blocks, inline code spans used as literal text, and YAML frontmatter must never produce nodes, edges, refs or lint findings (spec FR-6). Any new token handler must be checked against fence, code-block and frontmatter fixtures. Frontmatter removal must preserve line numbering. Leakage of code-block content into the graph is **CRITICAL** (silent wrong topology); a lint finding inside a code block is MINOR.
+Fenced and indented code blocks, inline code spans used as literal text, and YAML frontmatter must never produce nodes, edges, refs or lint findings (spec FR6 [code-fence-isolation]). Any new token handler must be checked against fence, code-block and frontmatter fixtures. Frontmatter removal must preserve line numbering. Leakage of code-block content into the graph is **CRITICAL** (silent wrong topology); a lint finding inside a code block is MINOR.
 
 **P6 [`amalgam-parity`] - Standalone script behaves like the package (extends R9).**
-*Applies to:* `scripts/build_amalgam.py`, `scripts/dag_query.py`.
-`scripts/dag_query.py` is generated; it is never edited by hand and never auto-fixed by linters. Every module imported by `prosedag/cli/` - including lazy imports inside functions - must be bundled in `SECTIONS`, because the builder strips `from prosedag... import` lines. A stripped import whose module is not bundled is **SIGNIFICANT** (`NameError` at runtime). Staleness verification (`--verify`) does not prove behaviour; every CLI command needs a smoke test that runs the generated script. A source-text transform in the builder whose anchor string is missing must fail the build, not print a warning (MINOR).
+*Applies to:* `scripts/build_amalgam.py`, `standalone/prosedag_cli.py`.
+`standalone/prosedag_cli.py` is generated; it is never edited by hand and never auto-fixed by linters. Every module imported by `prosedag/cli/` - including lazy imports inside functions - must be bundled in `SECTIONS`, because the builder strips `from prosedag... import` lines. A stripped import whose module is not bundled is **SIGNIFICANT** (`NameError` at runtime). Staleness verification (`--verify`) does not prove behaviour; every CLI command needs a smoke test that runs the generated script. A source-text transform in the builder whose anchor string is missing must fail the build, not print a warning (MINOR).
 
 **P7 [`cli-contract`] - `--schema`, exit codes and JSON keys are a contract (extends R7).**
 *Applies to:* `prosedag/cli/`.
