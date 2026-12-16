@@ -244,3 +244,28 @@ def test_is_builtin_formatter_reads_a_name_as_get_formatter_does(
     # import, a missing attribute, a non-callable; then a formatter that is no built-in.
     for name in ("nosuch", "broken", "no_such_mod:fn", "json:nosuch", "sys:path", "json:dumps"):
         assert is_builtin_formatter(name) is False, name
+
+
+def test_mermaid_sanitizes_digit_prefixed_and_colliding_node_ids() -> None:
+    """Digit-prefixed sanitized IDs gain an 'n' prefix; colliding IDs gain a numeric suffix."""
+    from prosedag.formatters.mermaid import format_mermaid
+    from prosedag.ir import NodeAttr
+
+    ir = GraphIR(
+        nodes={"@123:a", "@claim:a-b", "@claim:a_b"},
+        edges=[
+            ("@123:a", "@claim:a-b", "supports"),
+            ("@claim:a-b", "@claim:a_b", "supports"),
+        ],
+        attrs={
+            "@123:a": NodeAttr(type="123", topic="digit"),
+            "@claim:a-b": NodeAttr(type="Claim", topic="dash"),
+            "@claim:a_b": NodeAttr(type="Claim", topic="under"),
+        },
+    )
+    out = format_mermaid(ir)
+    assert 'n123_a["digit"]' in out, out
+    assert 'claim_a_b["dash"]' in out, out
+    assert 'claim_a_b_1["under"]' in out, out
+    assert 'n123_a -- "supports" --> claim_a_b' in out, out
+    assert 'claim_a_b -- "supports" --> claim_a_b_1' in out, out

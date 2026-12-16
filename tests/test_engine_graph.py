@@ -458,3 +458,23 @@ def test_bind_targets_is_idempotent() -> None:
         once.cross_edges,
     )
     assert build(once).edges == build(ir).edges == once.edges
+
+
+def test_topological_order_and_longest_path_on_cyclic_and_empty_graphs() -> None:
+    """topological_order() returns None on a cycle; longest_path() returns [] on cyclic or empty graphs."""
+    from prosedag.engine import build
+    from prosedag.ir import GraphIR
+
+    cyclic = build(
+        GraphIR(
+            nodes={"@claim:a", "@claim:b"},
+            edges=[("@claim:a", "@claim:b", "supports"), ("@claim:b", "@claim:a", "supports")],
+            attrs={},
+        )
+    )
+    assert cyclic.topological_order() is None
+    assert cyclic.longest_path() == []
+
+    empty = build(GraphIR(nodes=set(), edges=[], attrs={}))
+    assert empty.topological_order() == []
+    assert empty.longest_path() == []
