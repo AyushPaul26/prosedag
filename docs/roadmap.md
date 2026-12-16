@@ -26,7 +26,7 @@ Argdown is a philosophical debate mapper with a proprietary DSL that breaks stan
 | Source format | Custom DSL, broken on GitHub | 100% CommonMark, renders anywhere |
 | Edge semantics | Hardcoded: support / attack | Configurable ontology per project |
 | Primary consumer | Human eyes, static SVGs | CI pipelines + AI coding agents |
-| Footprint | Node.js toolchain | Pure Python: stdlib + one pure-Python dependency (`markdown-it-py`, which only pulls in `mdurl`); single-file runner (`scripts/dag_query.py`) |
+| Footprint | Node.js toolchain | Pure Python: stdlib + one pure-Python dependency (`markdown-it-py`, which only pulls in `mdurl`); single-file runner (`standalone/prosedag_cli.py`) |
 
 ---
 

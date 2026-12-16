@@ -488,5 +488,5 @@ NOTES = [
     "The 'nodes' field in check --json counts declared nodes only; edge endpoints that resolve to no declared node are not counted.",
     "Exit codes: 0 = success; 1 = a check / cycles failure, lint --strict-lint warnings, or an error (missing input path, a path or directory that cannot be read, a found path that is not a regular file, a file that is not UTF-8 text, missing or invalid --config, parser import failure, lint with a --parser other than the default, unknown or unloadable export format, a third-party formatter that raises, a mermaid label or relation that cannot be written, node not found); 2 = usage error (argparse: no command, unknown argument, missing node ID).",
     "Fatal, exit 1, message prefixed with the code: E_DUPLICATE_NODE_ID (two declarations produce one canonical ID, or an alias equals another node's canonical ID).",
-    "Single-file variant: dag_query.py — same parser and engine, no package install required.",
+    "Single-file variant: standalone/prosedag_cli.py — same parser and engine, no package install required.",
 ]

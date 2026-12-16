@@ -26,12 +26,12 @@ pip install -e .
 
 # Option B: Single-file runner (no package install required)
 pip install "markdown-it-py>=3.0"
-python scripts/dag_query.py samples/argument.md check
+python standalone/prosedag_cli.py samples/argument.md check
 ```
 
 Python 3.10+.
 
-> **Contributors:** run `python scripts/build_amalgam.py` after modifying package source to regenerate `scripts/dag_query.py`.
+> **Contributors:** run `python scripts/build_amalgam.py` after modifying package source to regenerate `standalone/prosedag_cli.py`.
 
 ## Quickstart
 

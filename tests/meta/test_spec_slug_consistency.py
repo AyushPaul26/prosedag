@@ -17,7 +17,7 @@ Checks, per scanned file:
   section numbers are headings, not citations).
 
 Scope and plan: local_docs/archived/pass1/naming_and_spec_cleanup.md Part B and Part D (T3).
-scripts/dag_query.py is excluded (generated), and so is this file (canary text).
+standalone/prosedag_cli.py is excluded (generated), and so is this file (canary text).
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ import pytest
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _THIS_FILE = Path(__file__).resolve()
 _SPEC = _REPO_ROOT / "docs" / "specification.md"
-_EXCLUDED = frozenset({_REPO_ROOT / "scripts" / "dag_query.py", _THIS_FILE})
+_EXCLUDED = frozenset({_REPO_ROOT / "standalone" / "prosedag_cli.py", _THIS_FILE})
 
 _SCAN_GLOBS = (
     "prosedag/**/*.py",

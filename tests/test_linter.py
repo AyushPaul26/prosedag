@@ -2711,7 +2711,7 @@ def _run_lint(runner: str, path: Path, *flags: str) -> subprocess.CompletedProce
         env["PYTHONPATH"] = os.pathsep.join(p for p in (str(_ROOT), env.get("PYTHONPATH", "")) if p)
         argv = [sys.executable, "-m", "prosedag"]
     else:
-        argv = [sys.executable, str(_ROOT / "scripts" / "dag_query.py")]
+        argv = [sys.executable, str(_ROOT / "standalone" / "prosedag_cli.py")]
     return subprocess.run(  # fixed argv: sys.executable + repo entry point
         [*argv, str(path), "lint", *flags],
         capture_output=True,

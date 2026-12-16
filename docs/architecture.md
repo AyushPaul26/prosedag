@@ -138,9 +138,10 @@ prosedag/
   formatters/
     __init__.py           get_formatter() resolver (three-tier discovery)
     mermaid.py            format_mermaid(ir) → Mermaid graph TD string
+standalone/
+  prosedag_cli.py             Single-file variant (all layers concatenated; generated)
 scripts/
-  dag_query.py            Single-file variant (all layers concatenated; generated)
-  build_amalgam.py        Regenerates dag_query.py from the package
+  build_amalgam.py        Regenerates standalone/prosedag_cli.py from the package
   list_tests.py           Prints the test inventory from tests/
 samples/
   argument.md             Parser smoke-test and argument structure sample

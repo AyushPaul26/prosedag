@@ -15,7 +15,7 @@ Worklist (every remaining occurrence, with its replacement):
 Opt-out: a line containing "retired-term-ok:" followed by a reason is skipped.
 
 Scope and plan: local_docs/archived/pass1/naming_and_spec_cleanup.md Part D (T1).
-local_docs/ is excluded (historical record); scripts/dag_query.py is excluded
+local_docs/ is excluded (historical record); standalone/prosedag_cli.py is excluded
 (generated - regenerate it instead).
 """
 

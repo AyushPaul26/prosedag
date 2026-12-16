@@ -140,7 +140,7 @@ def test_schema_single_command() -> None:
 
 
 def test_amalgam_not_stale() -> None:
-    """scripts/dag_query.py must be regenerated after any package change."""
+    """standalone/prosedag_cli.py must be regenerated after any package change."""
     build_script = Path(__file__).parent.parent / "scripts" / "build_amalgam.py"
     if not build_script.exists():
         pytest.skip("build_amalgam.py script not found")
@@ -150,7 +150,7 @@ def test_amalgam_not_stale() -> None:
         text=True,
     )
     assert result.returncode == 0, (
-        f"scripts/dag_query.py is stale — run: python3 scripts/build_amalgam.py\n"
+        f"standalone/prosedag_cli.py is stale — run: python3 scripts/build_amalgam.py\n"
         f"{result.stderr.strip()}"
     )
 
@@ -209,11 +209,11 @@ def test_load_config_results_share_no_mutable_state(
         from prosedag.parsers import markdown_parser as module
     else:
         spec = importlib.util.spec_from_file_location(
-            "dag_query_amalgam", ROOT / "scripts" / "dag_query.py"
+            "prosedag_amalgam", ROOT / "standalone" / "prosedag_cli.py"
         )
         assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
-        monkeypatch.setitem(sys.modules, "dag_query_amalgam", module)  # for @dataclass
+        monkeypatch.setitem(sys.modules, "prosedag_amalgam", module)  # for @dataclass
         spec.loader.exec_module(module)
     user = {"types": ["Claim"], "qualifiers": {"Claim": ["X"]}}
     for src in (None, {}, user):
@@ -464,7 +464,7 @@ def _run_amalgam(
     *args: str, cwd: Path | None = ROOT, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # fixed argv: sys.executable + repo script
-        [sys.executable, str(ROOT / "scripts" / "dag_query.py"), *args],
+        [sys.executable, str(ROOT / "standalone" / "prosedag_cli.py"), *args],
         capture_output=True,
         text=True,
         cwd=cwd,
@@ -511,7 +511,7 @@ _SEED_CASES = {
 def test_output_is_seed_independent(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path, case: str
 ) -> None:
-    """P8, P2-34: every command, in both runners (scripts/dag_query.py too), gives
+    """P8, P2-34: every command, in both runners (standalone/prosedag_cli.py too), gives
     the same output under every PYTHONHASHSEED."""
     doc, args = _SEED_CASES[case]
     if doc is None:
@@ -881,7 +881,7 @@ def test_export_broken_formatter_plugin_is_a_cli_error(
     """P2-37: broken entry-point metadata or plugin is an export error, not a traceback."""
     doc = tmp_path / "a.md"
     doc.write_text("# A\n\n**Claim (A):** a.\n", encoding="utf-8")
-    target = "package" if runner == "package" else str(ROOT / "scripts" / "dag_query.py")
+    target = "package" if runner == "package" else str(ROOT / "standalone" / "prosedag_cli.py")
     env = _PACKAGE_ENV if runner == "package" else _AMALGAM_ENV
     result = subprocess.run(  # fixed argv: sys.executable + probe
         [sys.executable, "-c", _BROKEN_PLUGIN_PROBE, failure, target, str(doc),
@@ -3716,7 +3716,7 @@ def test_quoted_check_output_matches_real_output(
 ) -> None:
     """Regression (P3-51): the quoted output is the command's real output, line for line.
 
-    P4-39: in both runners, as README.md documents the command through scripts/dag_query.py too.
+    P4-39: in both runners, as README.md documents the command through standalone/prosedag_cli.py too.
     """
     lines = (ROOT / doc).read_text(encoding="utf-8").splitlines()
     start = lines.index(command) + 1
@@ -4183,7 +4183,7 @@ def _run_package_py314(
 def _run_amalgam_py314(
     *args: str, cwd: Path | None = ROOT, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
-    script = str(ROOT / "scripts" / "dag_query.py")
+    script = str(ROOT / "standalone" / "prosedag_cli.py")
     return subprocess.run(  # fixed argv: sys.executable + repo script
         [sys.executable, "-c", _PY314_PATHLIB_SHIM, script, *args],
         capture_output=True,
@@ -4575,7 +4575,7 @@ def _run_bytes(
     argv = (
         [sys.executable, "-m", "prosedag"]
         if runner is _run_package
-        else [sys.executable, str(ROOT / "scripts" / "dag_query.py")]
+        else [sys.executable, str(ROOT / "standalone" / "prosedag_cli.py")]
     )
     cleared = {k: v for k, v in base.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
     return subprocess.run(  # fixed argv: sys.executable + repo package or script
@@ -5089,7 +5089,7 @@ def _run_bounded(
     if runner == "package":
         head, base = [sys.executable, "-m", "prosedag"], _PACKAGE_ENV
     else:
-        head, base = [sys.executable, str(ROOT / "scripts" / "dag_query.py")], _AMALGAM_ENV
+        head, base = [sys.executable, str(ROOT / "standalone" / "prosedag_cli.py")], _AMALGAM_ENV
     return subprocess.run(  # fixed argv: sys.executable + repo package or script
         [*head, *args],
         capture_output=True,
@@ -5153,7 +5153,7 @@ def test_discovered_path_that_is_not_a_regular_file_is_an_error_not_a_hang(
         if runner == "package":
             head, base = [sys.executable, "-m", "prosedag"], _PACKAGE_ENV
         else:
-            head, base = [sys.executable, str(ROOT / "scripts" / "dag_query.py")], _AMALGAM_ENV
+            head, base = [sys.executable, str(ROOT / "standalone" / "prosedag_cli.py")], _AMALGAM_ENV
         bash_env = {k: v for k, v in base.items() if k not in ("BASH_ENV", "ENV")}
         warn_path = shlex.quote(str(tmp_path / "warn.md"))
         proc = subprocess.run(  # fixed argv: bash -c, the runner's quoted command line
@@ -5185,11 +5185,11 @@ def _query_module(runner: str, monkeypatch: pytest.MonkeyPatch) -> Any:
 
         return query
     spec = importlib.util.spec_from_file_location(
-        "dag_query_amalgam", ROOT / "scripts" / "dag_query.py"
+        "prosedag_amalgam", ROOT / "standalone" / "prosedag_cli.py"
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, "dag_query_amalgam", module)  # for @dataclass
+    monkeypatch.setitem(sys.modules, "prosedag_amalgam", module)  # for @dataclass
     spec.loader.exec_module(module)
     return module
 
@@ -5462,7 +5462,7 @@ def test_stdout_handler_ignores_an_environment_python_ignores(
     script = (
         ["-c", _ROOT_PACKAGE_STUB.format(root=str(ROOT))]
         if runner == "package"
-        else [str(ROOT / "scripts" / "dag_query.py")]
+        else [str(ROOT / "standalone" / "prosedag_cli.py")]
     )
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
     env.update({"PYTHONIOENCODING": "utf-8:surrogateescape", "LC_ALL": "en_US.UTF-8"})
@@ -5912,7 +5912,7 @@ def test_handler_restore_on_a_closed_pipe_gives_no_traceback(
     the result does not depend on the environment the suite runs in."""
     (tmp_path / "a.md").write_text("**Claim (A):** a.\n", encoding="utf-8")
     script = (
-        ["-m", "prosedag"] if runner == "package" else [str(ROOT / "scripts" / "dag_query.py")]
+        ["-m", "prosedag"] if runner == "package" else [str(ROOT / "standalone" / "prosedag_cli.py")]
     )
     env = dict(_PACKAGE_ENV if runner == "package" else _AMALGAM_ENV)
     env.pop("PYTHONUNBUFFERED", None)
@@ -6452,7 +6452,7 @@ def test_formatter_load_lines_write_the_exception_text(
             "",
             f"Export error: cannot load formatter '{export_format}': {text}\n",
         ), kind
-    target = "package" if runner is _run_package else str(ROOT / "scripts" / "dag_query.py")
+    target = "package" if runner is _run_package else str(ROOT / "standalone" / "prosedag_cli.py")
     lines = {
         "metadata": "Export error: cannot read formatter entry points: {}\n",
         "load": "Export error: cannot load formatter plugin 's75ep': {}\n",
