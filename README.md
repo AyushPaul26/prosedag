@@ -106,4 +106,5 @@ Any module exporting `parse(doc_path, config=None) -> GraphIR` is a valid parser
 - **[Agentic use](docs/agentic_use.md)** — tool-calling loops, graph-filtered RAG, self-correction patterns
 - **[Architecture](docs/architecture.md)** — layer contracts, data-flow diagram, defensive design
 - **[Testing](docs/testing.md)** — running and listing the tests, fixture frontmatter and notes
+- **[Code audit criteria](docs/code_audit_criteria.md)** — adversarial review protocol (R1–R13, P1–P8) and enforcement status
 - **[Roadmap](docs/roadmap.md)** — planned work, extensions, and non-goals
