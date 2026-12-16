@@ -30,7 +30,7 @@ Processes subscription charges and validates multi-tenant account isolation.
 
 ```bash
 # Multi-file workspace audit: validates cross-file references and provenance
-prosedag samples/workspace/ --config samples/workspace_config.json check
+prosedag samples/workspace/ --config samples/workspace/graph_config.json check
 # === Workspace Audit (2 files, 7 nodes, 5 edges) ===
 # Cycles:        [PASS] 0
 # Orphans:       [PASS] 0

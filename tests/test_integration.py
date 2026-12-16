@@ -53,7 +53,7 @@ WORKSPACE_DIR = SAMPLES_DIR / "workspace"
 DB_MIGRATION = SAMPLES_DIR / "db_migration.md"
 POSTMORTEM = SAMPLES_DIR / "postmortem.md"
 SAFETY_CASE = SAMPLES_DIR / "safety_case.md"
-SAFETY_CONFIG = SAMPLES_DIR / "safety_config.json"
+SAFETY_CONFIG = SAMPLES_DIR / "safety_case_config.json"
 
 
 # ===========================================================================
@@ -3635,10 +3635,10 @@ _SAMPLE_CONFIGS = {
     "policy_memo.md": "policy_memo_config.json",
     "postmortem.md": "postmortem_config.json",
     "recipe.md": "recipe_config.json",
-    "safety_case.md": "safety_config.json",
+    "safety_case.md": "safety_case_config.json",
     "annotated": None,
     "unannotated": None,
-    "workspace": "workspace_config.json",
+    "workspace": "workspace/graph_config.json",
 }
 
 
@@ -3701,7 +3701,7 @@ _QUOTED_CHECK_OUTPUTS = [
     ("README.md", "prosedag samples/argument.md check", 4),
     (
         "samples/workspace/billing_service.md",
-        "prosedag samples/workspace/ --config samples/workspace_config.json check",
+        "prosedag samples/workspace/ --config samples/workspace/graph_config.json check",
         6,
     ),
 ]
@@ -3798,7 +3798,7 @@ def test_postmortem_blast_radius() -> None:
 
 def test_safety_case_parses_cleanly() -> None:
     assert SAFETY_CASE.exists(), f"safety_case.md not found at {SAFETY_CASE}"
-    assert SAFETY_CONFIG.exists(), f"safety_config.json not found at {SAFETY_CONFIG}"
+    assert SAFETY_CONFIG.exists(), f"safety_case_config.json not found at {SAFETY_CONFIG}"
     c = compile_docs(SAFETY_CASE, config=str(SAFETY_CONFIG))
     c.assert_valid()
     assert c.dag.find_cycle() is None
