@@ -1126,9 +1126,8 @@ def test_lint_dict_config_is_merged_like_a_file(
             {"relations": [], "containment_defaults": [{"parent": "*", "child": "*"}]},
             "'containment_defaults' must be a list of objects",
         ),
-        ({"edges": []}, "legacy key 'edges' is not supported"),
     ],
-    ids=["wrong-type", "containment-no-relation", "legacy-key"],
+    ids=["wrong-type", "containment-no-relation"],
 )
 def test_lint_malformed_dict_config_raises_config_error(
     config: dict[str, Any], message: str, tmp_path: Path

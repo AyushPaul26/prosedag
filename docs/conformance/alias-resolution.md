@@ -31,7 +31,7 @@ An alias equal to the canonical ID of a different node is a fatal identity colli
 }
 ```
 
-A legacy alias in canonical form is valid as long as no node has that canonical ID (S3 [alias-resolution]).
+An alias in canonical form is valid as long as no node has that canonical ID (S3 [alias-resolution]).
 
 ```markdown
 **Sub-question [Empirical] (Failover) [@oq:legacy-truncated-slug]:** Q.
@@ -86,7 +86,7 @@ An alias equal to the canonical ID of a node in another file of the workspace is
 }
 ```
 
-A legacy alias in canonical form, declared in one file, resolves for a typed citation in another file while no node has that canonical ID (S3 [alias-resolution]; EC5 [alias-citation], "Alias lookup is workspace-wide"). Edge and ref carry the canonical ID.
+An alias in canonical form, declared in one file, resolves for a typed citation in another file while no node has that canonical ID (S3 [alias-resolution]; EC5 [alias-citation], "Alias lookup is workspace-wide"). Edge and ref carry the canonical ID.
 
 ```markdown file=a.md
 **Sub-question (Truncation) [@oq:legacy-truncated-slug]:** q.

@@ -461,10 +461,8 @@ GLOBAL_FLAGS: dict[str, dict[str, Any]] = {
             "Defaults to searching for graph_config.json in the working directory. "
             "A path that is not a file is an error (exit 1) for every parser and "
             "command; with the default parser a file that does not parse, whose "
-            "top level is not an object, with a known key of the wrong type, or "
-            "with a legacy key (node_types, qualified_node_types, edges, identity, "  # retired-term-ok: rejected legacy keys
-            "default_citation_relation) is also an error. It never falls back to "
-            "the defaults."
+            "top level is not an object, or with a known key of the wrong type is "
+            "also an error. It never falls back to the defaults."
         ),
     },
     "--parser": {

@@ -641,15 +641,6 @@ _BUNDLED_DEFAULTS: dict[str, Any] = {
 class ConfigError(ValueError):
     """A config is invalid, or an explicitly named config file is missing."""
 
-# Config keys that are rejected; value = the key that replaces it.
-_LEGACY_CONFIG_KEYS: dict[str, str | None] = {
-    "node_types": "types",  # retired-term-ok: rejected legacy key
-    "qualified_node_types": "types",  # retired-term-ok: rejected legacy key
-    "edges": "containment_defaults",
-    "identity": None,
-    "default_citation_relation": None,
-}
-
 def _is_str_list(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(x, str) for x in value)
 
@@ -747,10 +738,6 @@ def _validate_config(raw: Any, origin: str) -> dict[str, Any]:
         raise ConfigError(
             f"invalid {origin}: top level must be an object, not {type(raw).__name__}"
         )
-    for key, replacement in _LEGACY_CONFIG_KEYS.items():
-        if key in raw:
-            hint = f"use '{replacement}'" if replacement else "remove it"
-            raise ConfigError(f"invalid {origin}: legacy key '{key}' is not supported; {hint}")
     for key, (shape, check) in _CONFIG_KEY_SHAPES.items():
         if key in raw and not check(raw[key]):
             raise ConfigError(f"invalid {origin}: '{key}' must be {shape}")
@@ -4887,10 +4874,8 @@ GLOBAL_FLAGS: dict[str, dict[str, Any]] = {
             "Defaults to searching for graph_config.json in the working directory. "
             "A path that is not a file is an error (exit 1) for every parser and "
             "command; with the default parser a file that does not parse, whose "
-            "top level is not an object, with a known key of the wrong type, or "
-            "with a legacy key (node_types, qualified_node_types, edges, identity, "  # retired-term-ok: rejected legacy keys
-            "default_citation_relation) is also an error. It never falls back to "
-            "the defaults."
+            "top level is not an object, or with a known key of the wrong type is "
+            "also an error. It never falls back to the defaults."
         ),
     },
     "--parser": {

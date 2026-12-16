@@ -317,7 +317,7 @@ def test_duplicate_node_id_exits_1(layout: str, tmp_path: Path) -> None:
         assert "Traceback" not in result.stderr
 
 
-_H9B_LAYOUTS: dict[str, tuple[dict[str, str], str, list[str]]] = {
+_ALIAS_COLLISION_LAYOUTS: dict[str, tuple[dict[str, str], str, list[str]]] = {
     # name -> (files, colliding ID, sites "file:line" naming both nodes)
     "in-file": (
         {
@@ -342,10 +342,10 @@ _H9B_LAYOUTS: dict[str, tuple[dict[str, str], str, list[str]]] = {
 }
 
 
-@pytest.mark.parametrize("layout", list(_H9B_LAYOUTS))
+@pytest.mark.parametrize("layout", list(_ALIAS_COLLISION_LAYOUTS))
 def test_alias_equal_to_canonical_id_exits_1(layout: str, tmp_path: Path) -> None:
-    """Regression (H9b): an alias naming another node's canonical ID is fatal."""
-    files, nid, sites = _H9B_LAYOUTS[layout]
+    """Regression (alias-canonical-collision): an alias naming another node's canonical ID is fatal."""
+    files, nid, sites = _ALIAS_COLLISION_LAYOUTS[layout]
     for name, text in files.items():
         (tmp_path / name).write_text(text, encoding="utf-8")
     target = "doc.md" if layout == "in-file" else "."
@@ -363,8 +363,8 @@ def test_alias_equal_to_canonical_id_exits_1(layout: str, tmp_path: Path) -> Non
         assert "Traceback" not in result.stderr
 
 
-def test_legacy_canonical_form_alias_resolves(tmp_path: Path) -> None:
-    """H9b: an alias in canonical form is valid while no node owns that ID (S3 [alias-resolution])."""
+def test_canonical_form_alias_resolves(tmp_path: Path) -> None:
+    """alias-canonical-collision: an alias in canonical form is valid while no node owns that ID (S3 [alias-resolution])."""
     (tmp_path / "a.md").write_text(
         "# A\n\n**Sub-question (Truncation) [@oq:legacy-truncated-slug]:** q.\n",
         encoding="utf-8",
