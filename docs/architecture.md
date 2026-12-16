@@ -114,7 +114,7 @@ prosedag doc.md export --format "my_pkg.d2:format_d2"
 - **Invariant (untyped headings non-content):** An untyped heading (`#`, `##`, …) is **not a node**. It delimits lexical scope: a declaration is contained by the nearest declaration above it in its section. An untyped heading never appears in `ir.nodes`, `ir.edges` or `ir.refs`.
 - A heading whose text starts with a declaration header (`## **Goal (Ship):** Ship it.`) declares a node, and opens a scope that the declarations in its section are contained by (spec F1, F2, S8 [scope-stack]).
 
-A declaration with no containing node is a **root** of an argument chain, not an orphan. Orphans are declared nodes that appear in no edge at all.
+A declaration with no containing node is a **root** of a dependency chain, not an orphan. Orphans are declared nodes that appear in no edge at all.
 
 ---
 
