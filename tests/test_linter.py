@@ -716,8 +716,7 @@ def _malformed(block: str, quote: str, shape: str, wrong: str) -> EmphasisCase:
     return EmphasisCase(block, 1, quote, shape, wrong=wrong)
 
 
-# Shared with the CLI layer on both runners (tests/test_integration.py), which lints
-# them as one document (emphasis_header_doc). The unclosed comment runs to the end
+# Emphasis header cases tested in one document (emphasis_header_doc). The unclosed comment runs to the end
 # of the document, so it stays last.
 EMPHASIS_HEADER_CASES: dict[str, EmphasisCase] = {
     "asterisks": _flagged(
