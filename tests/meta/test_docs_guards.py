@@ -100,6 +100,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import functools
 import json
 import re
 import shlex
@@ -618,6 +619,7 @@ def _inner_names(node: ast.AST) -> set[str]:
     }
 
 
+@functools.cache
 def _defined_names(root: Path) -> dict[str, set[str]]:
     """The names defined inside each module and class of the .py files under
     root/prosedag and root/scripts, a leading underscore dropped from its key;

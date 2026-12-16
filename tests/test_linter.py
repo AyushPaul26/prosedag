@@ -2744,3 +2744,9 @@ def test_strict_lint_exits_1_on_each_guard(
     assert plain.stdout.count("[W_") == 1, plain.stdout
     strict = _run_lint(runner, path, "--strict-lint")
     assert strict.returncode == 1, strict.stdout + strict.stderr
+
+
+def test_empty_inline_tokens_produce_no_warnings() -> None:
+    """Empty/whitespace-only inline tokens (e.g. empty heading or blank list item)
+    skip header-warning inspection cleanly without crashing or emitting warnings."""
+    assert lint_text("# \n\n- \n", _CONFIG, file_path="test.md") == []
