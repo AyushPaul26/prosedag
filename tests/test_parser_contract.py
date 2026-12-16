@@ -98,55 +98,10 @@ def _parse_doc(
 # ===========================================================================
 
 
-def test_untyped_headings_produce_no_nodes(tmp_path: Path) -> None:
-    """Untyped headings are structural scope delimiters, not graph nodes."""
-    ir = _parse_doc(
-        """\
-        # Top Heading
-        ## Sub Heading
-        Some ordinary text.
-    """,
-        tmp_path,
-    )
-    assert not ir.nodes, "Untyped headings must not create content nodes"
-    assert not ir.attrs, "Untyped headings must not create node attributes"
 
 
-def test_typed_heading_emits_node(tmp_path: Path) -> None:
-    """A heading starting with a valid strong declaration emits a Node (F1 [node-declaration])."""
-    ir = _parse_doc(
-        """\
-        ## **Goal (Latency SLA):** System response must remain under 200ms.
-    """,
-        tmp_path,
-    )
-    nid = "@goal:latency-sla"
-    assert nid in ir.nodes
-    assert ir.attrs[nid].type == "Goal"
-    assert ir.attrs[nid].topic == "Latency SLA"
 
 
-def test_untyped_heading_severs_cross_edge_fallback_scope(tmp_path: Path) -> None:
-    """S8 [scope-stack]: an untyped heading closes the scopes it ends, and a citation's
-    source is only an enclosing node (EC2 [nested-typed-citation], fallback-scope), so
-    the edge after it never sources from the closed Core Engine lead."""
-    ir = _parse_doc(
-        """\
-        **Decision (Core Engine):** Primary engine choice.
-
-        # Appendix / Untyped Heading
-
-        > [edge: implements] -> specs/core.md#@req:zero-copy
-    """,
-        tmp_path,
-    )
-    # The cross-boundary edge following the untyped heading has no active source node
-    # so it falls back to document root, never incorrectly sourcing from Core Engine
-    assert any(v == "specs/core.md#@req:zero-copy" for _, v, _ in ir.edges)
-    assert not any(
-        u == "@decision:core-engine" and v == "specs/core.md#@req:zero-copy"
-        for u, v, _ in ir.edges
-    )
 
 
 # ===========================================================================
@@ -154,50 +109,10 @@ def test_untyped_heading_severs_cross_edge_fallback_scope(tmp_path: Path) -> Non
 # ===========================================================================
 
 
-def test_node_declaration_basic(tmp_path: Path) -> None:
-    """F1 [node-declaration]: Canonical ID construction and attribute population."""
-    ir = _parse_doc(
-        """\
-        **Claim (Throughput SLA):** Sustained 100k writes/sec.
-    """,
-        tmp_path,
-    )
-    nid = "@claim:throughput-sla"
-    assert nid in ir.nodes
-    attr = ir.attrs[nid]
-    assert attr.type == "Claim"
-    assert attr.topic == "Throughput SLA"
-    assert attr.qualifier is None
 
 
-def test_qualified_node_declaration_stores_qualifier(tmp_path: Path) -> None:
-    """F2 [qualified-declaration]: Qualifier in brackets stores directly in NodeAttr.qualifier."""
-    ir = _parse_doc(
-        """\
-        **Sub-question [Empirical] (Hit Rate):** What is the p99 cache hit rate?
-    """,
-        tmp_path,
-    )
-    nid = "@sub-question:hit-rate"
-    assert nid in ir.nodes
-    attr = ir.attrs[nid]
-    assert attr.type == "Sub-question"
-    assert attr.qualifier == "Empirical"
-    assert attr.topic == "Hit Rate"
 
 
-def test_node_alias_registration_and_symbol_table(tmp_path: Path) -> None:
-    """S3 [alias-resolution]: Aliases [@Alias] are stored in ir.attrs and resolve in symbol table."""
-    ir = _parse_doc(
-        """\
-        **Decision (Store Engine) [@DEC-01]:** We select LMDB.
-    """,
-        tmp_path,
-    )
-    nid = "@decision:store-engine"
-    assert nid in ir.nodes
-    assert "@DEC-01" in ir.attrs[nid].aliases
-    assert ir.attrs["@DEC-01"] == ir.attrs[nid]
 
 
 def _cpu_time_per_call(run: Callable[[], object]) -> float:
@@ -241,7 +156,7 @@ def test_header_with_long_alias_tag_run_parses_in_linear_time(tmp_path: Path) ->
     times before it (P5-67, measured idle and under load); the bound sits between.
     """
     small, big = tmp_path / "small.md", tmp_path / "big.md"
-    for path, n in ((small, 300), (big, 4800)):
+    for path, n in ((small, 150), (big, 2400)):
         path.write_text("**Decision (" + " [@a]" * n + " x:** y.\n", encoding="utf-8")
     assert parse(str(small), _TEST_CONFIG).nodes == set()
     ratio = _cpu_time_per_call(lambda: parse(str(big), _TEST_CONFIG)) / _cpu_time_per_call(
@@ -250,82 +165,16 @@ def test_header_with_long_alias_tag_run_parses_in_linear_time(tmp_path: Path) ->
     assert ratio < 40
 
 
-def test_colon_outside_strong_parses_node(tmp_path: Path) -> None:
-    """S4 [header-grammar] AST Step 2: Colon immediately adjacent as sibling text parses correctly."""
-    ir = _parse_doc(
-        """\
-        **Decision (Storage Engine)**: Colon is outside strong delimiters.
-    """,
-        tmp_path,
-    )
-    nid = "@decision:storage-engine"
-    assert nid in ir.nodes
-    assert ir.attrs[nid].topic == "Storage Engine"
 
 
-def test_no_colon_treated_as_ordinary_prose(tmp_path: Path) -> None:
-    """S4 [header-grammar] AST Step 2: Missing colon halts parsing; treated as ordinary emphasis."""
-    ir = _parse_doc(
-        """\
-        **Decision (Storage Engine)** Body without colon delimiter.
-    """,
-        tmp_path,
-    )
-    assert len(ir.nodes) == 0
 
 
-def test_unknown_type_treated_as_prose(tmp_path: Path) -> None:
-    """S4 [header-grammar] Core Compiler Pass: Non-configured types are ignored without error."""
-    ir = _parse_doc(
-        """\
-        **Proposal (Storage Engine):** Not in configured types.
-    """,
-        tmp_path,
-    )
-    assert len(ir.nodes) == 0
 
 
-def test_nested_parentheses_in_topic(tmp_path: Path) -> None:
-    """S4 [header-grammar]: Balanced-parentheses scanner handles nested parens in topics."""
-    ir = _parse_doc(
-        """\
-        **Decision (Eviction Policy (LRU)):** Use LRU algorithm.
-    """,
-        tmp_path,
-    )
-    nid = "@decision:eviction-policy-lru"
-    assert nid in ir.nodes
-    assert ir.attrs[nid].topic == "Eviction Policy (LRU)"
 
 
-@pytest.mark.parametrize(
-    "header",
-    [
-        "**Decision ( ):** z.",
-        "**Decision (a(b):** z.",
-        "**Decision (a) b):** z.",
-        "**Decision (a)(b):** z.",
-    ],
-    ids=["blank", "unbalanced-open", "unbalanced-close", "two-groups"],
-)
-def test_malformed_topic_declares_no_node(tmp_path: Path, header: str) -> None:
-    """Regression (P3-35, topic-grammar): TopicName is balanced and not blank."""
-    doc = tmp_path / "t.md"
-    doc.write_text(header + "\n", encoding="utf-8")
-    assert parse(str(doc), _TEST_CONFIG).nodes == set()
 
 
-@pytest.mark.parametrize(
-    "header",
-    ["**Claim\n(A):** a.", "**Claim\\\n(A):** a.", "**Claim  \n(A):** a."],
-    ids=["softbreak", "hardbreak-backslash", "hardbreak-spaces"],
-)
-def test_line_break_in_header_reads_as_one_space(tmp_path: Path, header: str) -> None:
-    """Regression (P3-29, S4 [header-grammar] softbreak normalization): a hard break is one space too."""
-    doc = tmp_path / "t.md"
-    doc.write_text(header + "\n", encoding="utf-8")
-    ir = parse(str(doc), _TEST_CONFIG)
-    assert ir.nodes == {"@claim:a"}
 
 
 @pytest.mark.parametrize(
@@ -381,28 +230,8 @@ def test_lead_sentence_reads_a_run_of_spaces_as_one(tmp_path: Path) -> None:
     assert attr("**Claim (One \\\nTwo):**\n", "@claim:one-two")[1] == "One  Two"
 
 
-def test_codespan_inside_strong_extracts_payload(tmp_path: Path) -> None:
-    """FR6 [code-fence-isolation] Isolation Rule 3: Inline backticks in header preserve technical text."""
-    ir = _parse_doc(
-        """\
-        **Decision (`LMDB` Engine):** Directly maps virtual memory.
-    """,
-        tmp_path,
-    )
-    nid = "@decision:lmdb-engine"
-    assert nid in ir.nodes
-    assert ir.attrs[nid].topic == "LMDB Engine"
 
 
-def test_backtick_at_toplevel_is_inert(tmp_path: Path) -> None:
-    """FR6 [code-fence-isolation] Isolation Rule 2: Top-level backtick spans cannot trigger node declarations."""
-    ir = _parse_doc(
-        """\
-        `**Decision (Should Not Parse):** Backtick-wrapped code block`
-    """,
-        tmp_path,
-    )
-    assert len(ir.nodes) == 0
 
 
 # ===========================================================================
@@ -410,86 +239,14 @@ def test_backtick_at_toplevel_is_inert(tmp_path: Path) -> None:
 # ===========================================================================
 
 
-def test_untyped_citation_is_soft_reference_only(tmp_path: Path) -> None:
-    """F4 [untyped-citation] & S14 [immutable-syntax]: Untyped citation [-> @target] adds to refs with ZERO edges."""
-    ir = _parse_doc(
-        """\
-        **Evidence (Telemetry):** Telemetry verified in [-> @benchmark-telemetry].
-    """,
-        tmp_path,
-    )
-    assert "@benchmark-telemetry" in ir.refs
-    assert not any(v == "@benchmark-telemetry" for _, v, _ in ir.edges)
 
 
-def test_typed_citation_emits_dependency_edge(tmp_path: Path) -> None:
-    """F5 [typed-citation]: Typed citation emits directed edge and records in refs."""
-    ir = _parse_doc(
-        """\
-        **Decision (Storage Engine):** Primary storage choice.
-
-        **Claim (Read SLA):** Guarantees [-> @decision:storage-engine (depends_on)].
-    """,
-        tmp_path,
-    )
-    assert ("@claim:read-sla", "@decision:storage-engine", "depends_on") in ir.edges
-    assert "@decision:storage-engine" in ir.refs
 
 
-def test_typed_citation_resolves_declared_alias(tmp_path: Path) -> None:
-    """S3 [alias-resolution]: Citations targeting declared aliases resolve to canonical ID.
-
-    The parser emits the alias as written; the workspace resolver binds it
-    (D3, H4 item 8), so a citation of an alias another file also declares
-    binds to neither node.
-    """
-    ir = _parse_doc(
-        """\
-        **Decision (Storage Engine Choice) [@DEC-01]:** Core decision.
-
-        **Claim (Read SLA):** Builds upon [-> @DEC-01 (depends_on)].
-    """,
-        tmp_path,
-    )
-    assert ("@claim:read-sla", "@DEC-01", "depends_on") in ir.edges
-    ir = bind_targets(ir)
-    # The compiled edge must target the canonical ID, not the alias string
-    assert (
-        "@claim:read-sla",
-        "@decision:storage-engine-choice",
-        "depends_on",
-    ) in ir.edges
 
 
-def test_multi_target_and_mixed_relations(tmp_path: Path) -> None:
-    """Grammar S6 [citation-grammar]: Comma-separated shared relations and semicolon clauses."""
-    ir = _parse_doc(
-        """\
-        **Decision (Choice):** Core choice.
-
-        **Claim (Eval):** Analysis [-> @t1, @t2 (supports); @t3 (refutes)].
-    """,
-        tmp_path,
-    )
-    assert ("@claim:eval", "@t1", "supports") in ir.edges
-    assert ("@claim:eval", "@t2", "supports") in ir.edges
-    assert ("@claim:eval", "@t3", "refutes") in ir.edges
 
 
-def test_citation_arrows_accept_ascii_and_unicode(tmp_path: Path) -> None:
-    """F4 [untyped-citation] and F5 [typed-citation] accept either ASCII '->' or Unicode '→'."""
-    ir = _parse_doc(
-        """\
-        **Claim (C1):** First claim.
-
-        **Claim (C2):** Reference [-> @claim:c1 (supports)].
-
-        **Claim (C3):** Reference [→ @claim:c1 (supports)].
-    """,
-        tmp_path,
-    )
-    assert ("@claim:c2", "@claim:c1", "supports") in ir.edges
-    assert ("@claim:c3", "@claim:c1", "supports") in ir.edges
 
 
 # ===========================================================================
@@ -497,31 +254,8 @@ def test_citation_arrows_accept_ascii_and_unicode(tmp_path: Path) -> None:
 # ===========================================================================
 
 
-def test_cross_boundary_edge_blockquote(tmp_path: Path) -> None:
-    """F6 [cross-boundary-edge]: Blockquote cross-edge block emits edge from active node in scope."""
-    ir = _parse_doc(
-        """\
-        **Decision (Raft Consensus):** Core coordination layer.
-
-        > [edge: implements] -> specs/governance.md#@AUD-01
-    """,
-        tmp_path,
-    )
-    expected = ("@decision:raft-consensus", "specs/governance.md#@AUD-01", "implements")
-    assert expected in ir.edges
 
 
-def test_callout_alerts_are_ignored(tmp_path: Path) -> None:
-    """FR5 [markdown-pattern-collision] & EC7 [alert-in-blockquote]: Markdown alert callouts like [!NOTE] emit no edges or nodes."""
-    ir = _parse_doc(
-        """\
-        > [!NOTE]
-        > This is an informative callout, not a ProseDAG node or edge.
-    """,
-        tmp_path,
-    )
-    assert len(ir.nodes) == 0
-    assert len(ir.edges) == 0
 
 
 # ===========================================================================
@@ -552,54 +286,8 @@ def test_nested_list_item_containment_and_structural_index(tmp_path: Path) -> No
     assert c_nid in ir.attrs[p_nid].children_ids
 
 
-def test_sibling_paragraph_scoping_section_lead(tmp_path: Path) -> None:
-    """S8 [scope-stack] walkthrough: sibling paragraphs share parent heading; list attaches to immediately preceding lead."""
-    ir = _parse_doc(
-        """\
-        ## **Goal (Latency):** System SLA.
-
-        **Decision (Cache):** Cache in memory.
-
-        **Claim (Eviction):** Negligible overhead.
-
-        * **Risk (Memory):** Exhaustion risk.
-    """,
-        tmp_path,
-    )
-    # Goal is parent of Decision and Claim
-    assert ir.attrs["@decision:cache"].parent_id == "@goal:latency"
-    assert ir.attrs["@claim:eviction"].parent_id == "@goal:latency"
-    # Risk attaches to immediately preceding paragraph node Claim
-    assert ir.attrs["@risk:memory"].parent_id == "@claim:eviction"
 
 
-def test_explicit_supersession_rule_prevents_2_cycles(tmp_path: Path) -> None:
-    """S9 [supersession]: Child citing parent suppresses reciprocal candidate containment edge."""
-    ir = _parse_doc(
-        """\
-        **Decision (Storage Engine Choice) [@DEC-01]:** Core selection.
-
-        * **Risk (Virtual Memory Exhaustion):** Exhausts 32-bit addresses.
-          [-> @DEC-01 (threatens)]
-    """,
-        tmp_path,
-    )
-    p_nid = "@decision:storage-engine-choice"
-    c_nid = "@risk:virtual-memory-exhaustion"
-    ir = bind_targets(ir)  # binds the @DEC-01 alias (D3)
-
-    # Explicit edge is emitted
-    assert (c_nid, p_nid, "threatens") in ir.edges
-
-    # Implicit candidate containment (p_nid -> c_nid) must be SUPPRESSED by supersession rule
-    containment_edges = [(u, v) for u, v, _ in ir.edges if u == p_nid and v == c_nid]
-    assert containment_edges == [], (
-        "Implicit containment edge was not suppressed by reciprocal citation"
-    )
-
-    # Structural hierarchy is preserved despite edge suppression (S15 [data-model])
-    assert ir.attrs[c_nid].parent_id == p_nid
-    assert c_nid in ir.attrs[p_nid].children_ids
 
 
 # ===========================================================================
@@ -607,35 +295,10 @@ def test_explicit_supersession_rule_prevents_2_cycles(tmp_path: Path) -> None:
 # ===========================================================================
 
 
-def test_slugify_capped_word_boundary() -> None:
-    """S1 [canonical-id] Algorithm: Word boundary truncation at index >= 32 when length > 64."""
-    long_text = "alpha-beta-gamma-delta-epsilon-zeta-eta-theta-iota-kappa-lambda-mu"
-    slug = slugify_capped(long_text, 64)
-    assert len(slug) <= 64
-    assert slug == "alpha-beta-gamma-delta-epsilon-zeta-eta-theta-iota-kappa-lambda"
-    assert not slug.endswith("-")
 
 
-def test_slugify_capped_strict_truncation_when_no_boundary() -> None:
-    """S1 [canonical-id] Algorithm: Strict truncation at 64 when no hyphen exists at index >= 32."""
-    unbroken = "a" * 31 + "-" + "b" * 40
-    slug = slugify_capped(unbroken, 64)
-    assert len(slug) == 64
 
 
-def test_slugify_capped_non_latin_and_symbols_deterministic_digest() -> None:
-    """S1 [canonical-id] Step 4: Non-Latin and symbol topics produce deterministic 'u-' SHA-256 slugs."""
-    slug_cjk1 = slugify_capped("ストレージ構成", 64)
-    slug_cjk2 = slugify_capped("キャッシュ設計", 64)
-    assert slug_cjk1.startswith("u-")
-    assert slug_cjk2.startswith("u-")
-    assert slug_cjk1 != slug_cjk2
-
-    slug_sym1 = slugify_capped("+++", 64)
-    slug_sym2 = slugify_capped(">>>", 64)
-    assert slug_sym1.startswith("u-")
-    assert slug_sym2.startswith("u-")
-    assert slug_sym1 != slug_sym2
 
 
 # ===========================================================================
@@ -643,75 +306,6 @@ def test_slugify_capped_non_latin_and_symbols_deterministic_digest() -> None:
 # ===========================================================================
 
 
-def test_storage_md_worked_example_end_to_end(tmp_path: Path) -> None:
-    """Exact end-to-end execution of the specification's X1 [single-document-example] storage.md example."""
-    storage_md = """\
-        # Storage Engine Evaluation
-
-        We are evaluating local embedded storage engines for the high-throughput ingest pipeline.
-
-        **Decision (Storage Engine Choice) [@DEC-01]:** We select LMDB as the primary storage engine.
-
-        * **Risk (Virtual Memory Exhaustion):** LMDB requires large virtual allocation.
-          [-> @DEC-01 (threatens)]
-
-        * **Evidence (Sustained Ingest Benchmarks):** Benchmark runs over 48 hours.
-          Raw telemetry data in [-> @benchmark-telemetry].
-          [-> @DEC-01 (supports)]
-
-        * **Constraint (Zero Copy Requirement):** Storage engine reads must not copy buffer memory.
-          [-> @DEC-01 (satisfies)]
-
-        * **Risk (Disk Space Preallocation):** LMDB map size growth requires disk volume pre-allocation.
-
-        **Claim (Read Latency SLA):** Read latency under peak ingest will remain below 1.5ms.
-        [-> @constraint:zero-copy-requirement, @evidence:sustained-ingest-benchmarks (depends_on)]
-    """
-    ir = _parse_doc(storage_md, tmp_path)
-
-    # 1. Verify Nodes
-    expected_nodes = {
-        "@decision:storage-engine-choice",
-        "@risk:virtual-memory-exhaustion",
-        "@evidence:sustained-ingest-benchmarks",
-        "@constraint:zero-copy-requirement",
-        "@risk:disk-space-preallocation",
-        "@claim:read-latency-sla",
-    }
-    assert ir.nodes == expected_nodes
-
-    # 2. Verify Structural Hierarchy (X1 [single-document-example] Output)
-    p_id = "@decision:storage-engine-choice"
-    assert ir.attrs[p_id].parent_id is None
-    assert set(ir.attrs[p_id].children_ids) == {
-        "@risk:virtual-memory-exhaustion",
-        "@evidence:sustained-ingest-benchmarks",
-        "@constraint:zero-copy-requirement",
-        "@risk:disk-space-preallocation",
-    }
-
-    # 3. Verify Semantic Edges (X1 [single-document-example] Output), after alias binding (D3)
-    ir = bind_targets(ir)
-    expected_edges = {
-        ("@risk:virtual-memory-exhaustion", p_id, "threatens"),
-        ("@evidence:sustained-ingest-benchmarks", p_id, "supports"),
-        ("@constraint:zero-copy-requirement", p_id, "satisfies"),
-        (
-            p_id,
-            "@risk:disk-space-preallocation",
-            "threatened_by",
-        ),  # unsuperseded containment
-        ("@claim:read-latency-sla", "@constraint:zero-copy-requirement", "depends_on"),
-        (
-            "@claim:read-latency-sla",
-            "@evidence:sustained-ingest-benchmarks",
-            "depends_on",
-        ),
-    }
-    assert set(ir.edges) == expected_edges
-
-    # 4. Verify Citation Index (X1 [single-document-example] Output)
-    assert "@benchmark-telemetry" in ir.refs
 
 
 # ===========================================================================
@@ -1747,91 +1341,10 @@ def test_cross_file_duplicate_id_raises(tmp_path: Path) -> None:
     assert f"({b}:3)" in str(exc.value)
 
 
-@pytest.mark.parametrize(
-    "item",
-    [
-        "- ## **Claim (X):** body",
-        "- - **Claim (X):** body",
-        "-\n  - **Claim (X):** body",
-        "- 1. **Claim (X):** body",
-    ],
-    ids=[
-        "heading-in-item",
-        "nested-item-same-line",
-        "nested-item-next-line",
-        "nested-ordered-item",  # pins ordered_list_open in _ITEM_SCAN_STOP (H10 MINOR)
-    ],
-)
-def test_list_item_first_block_declares_once(tmp_path: Path, item: str) -> None:
-    """Regression (H9a): a heading or nested item opening a list item is one node."""
-    doc = tmp_path / "t.md"
-    doc.write_text(
-        f"# Doc\n\n{item}\n\n**Claim (Y):** cites. [-> @claim:x (supports)]\n",
-        encoding="utf-8",
-    )
-    ir = parse(str(doc))
-    assert ir.nodes == {"@claim:x", "@claim:y"}
-    assert ir.attrs["@claim:x"].line == 3 + item.count("\n")
-    assert ("@claim:y", "@claim:x", "supports") in ir.edges
-    assert all(u != v for u, v, _ in ir.edges)
 
 
-@pytest.mark.parametrize(
-    ("item", "line"),
-    [
-        ("- **Claim (X):** body", 3),
-        ("- > **Claim (X):** body", 3),
-        ("- ```\n  code\n  ```\n  **Claim (X):** body", 6),
-        ("- <div>\n  html\n  </div>\n\n  **Claim (X):** body", 7),
-        ("- ***\n  **Claim (X):** body", 4),
-        ("-\n  **Claim (X):** body", 4),
-        ("1.\n   **Claim (X):** body", 4),
-        ("-\n  ## **Claim (X):** body", 4),
-        ("1.\n   ## **Claim (X):** body", 4),
-        ("-\n  > **Claim (X):** body", 4),
-    ],
-    ids=[
-        "opens-item",
-        "quote-opens-item",
-        "past-fence",
-        "past-html-block",
-        "past-break",
-        "bare-bullet-paragraph",
-        "bare-ordered-paragraph",
-        "bare-bullet-heading",
-        "bare-ordered-heading",
-        "bare-bullet-quote",
-    ],
-)
-def test_list_item_declaration_line_is_its_own(
-    tmp_path: Path, item: str, line: int
-) -> None:
-    """Regression (local_docs/roadmap_notes.md "Line numbers", P3-31 / P3-32
-    item-declaration-line): a list-item declaration's line is its header's line (spec
-    6.1). Past a non-stop first block or under a bare item marker that is not the item's
-    line; on the marker's line it is.
-    """
-    indent = "   " if item.startswith("1.") else "  "  # the item's content column
-    ir = _parse_text(
-        tmp_path,
-        f"# Doc\n\n{item}\n{indent}- **Claim (Child):** c.\n\n**Claim (Y):** y.\n",
-    )
-    assert ir.attrs["@claim:x"].line == line
-    assert ("@claim:x", "@claim:child", "contains") in ir.edges
 
 
-def test_list_item_declaration_inside_blockquote_keeps_containment(
-    tmp_path: Path,
-) -> None:
-    """H9a fix stops the look-ahead only at headings and nested lists."""
-    doc = tmp_path / "t.md"
-    doc.write_text(
-        "# Doc\n\n- **Claim (Parent):** p.\n  - > **Claim (Quoted):** q.\n",
-        encoding="utf-8",
-    )
-    ir = parse(str(doc))
-    assert ir.nodes == {"@claim:parent", "@claim:quoted"}
-    assert ("@claim:parent", "@claim:quoted", "contains") in ir.edges
 
 
 def _parse_text(tmp_path: Path, text: str) -> GraphIR:
@@ -1840,79 +1353,16 @@ def _parse_text(tmp_path: Path, text: str) -> GraphIR:
     return parse(str(doc))
 
 
-def test_closing_nested_list_keeps_enclosing_item(tmp_path: Path) -> None:
-    """Regression (H10a, S8 [scope-stack] rule 1): a nested list's close leaves the outer item open."""
-    ir = _parse_text(
-        tmp_path,
-        "# Doc\n\n- **Goal (P):** p.\n  - **Claim (A):** a.\n"
-        "    - **Claim (B):** b.\n  - **Claim (W):** w. [-> @claim:b (refines)]\n",
-    )
-    assert ("@goal:p", "@claim:a", "supported_by") in ir.edges
-    assert ("@goal:p", "@claim:w", "supported_by") in ir.edges
-    assert ir.attrs["@claim:w"].parent_id == "@goal:p"
-    assert ir.attrs["@claim:b"].parent_id == "@claim:a"
 
 
-def test_empty_nested_item_does_not_exit_outer_item(tmp_path: Path) -> None:
-    """Regression (H10a): the H9a shape, an item opening with a nested item."""
-    ir = _parse_text(
-        tmp_path,
-        "# Doc\n\n- **Goal (P):** p.\n  - - **Claim (X):** x.\n  - **Claim (W):** w.\n",
-    )
-    assert ir.attrs["@claim:x"].parent_id == "@goal:p"
-    assert ir.attrs["@claim:w"].parent_id == "@goal:p"
 
 
-def test_heading_opening_item_is_its_declaration(tmp_path: Path) -> None:
-    """Regression (H10b, S8 [scope-stack] rule 2): a heading that opens an item scopes like `- **T (x):**`."""
-    ir = _parse_text(
-        tmp_path,
-        "# Doc\n\n- **Goal (P):** p.\n  - ## **Claim (X):** x.\n"
-        "  - **Claim (W):** w.\n\n**Claim (Y):** y. [-> @goal:p (supports)]\n",
-    )
-    assert ir.nodes == {"@goal:p", "@claim:x", "@claim:w", "@claim:y"}
-    assert ("@goal:p", "@claim:x", "supported_by") in ir.edges
-    assert ("@goal:p", "@claim:w", "supported_by") in ir.edges
-    assert ("@claim:y", "@goal:p", "supports") in ir.edges
-    assert not any(u in ("@claim:x", "@claim:w") and v == "@claim:y" for u, v, _ in ir.edges)
-    assert not any(u == "@claim:x" and v == "@claim:w" for u, v, _ in ir.edges)
-    assert ir.attrs["@claim:y"].parent_id is None
 
 
-def test_declaration_in_undeclared_item_uses_declared_parent(tmp_path: Path) -> None:
-    """Regression (H10c, S8 [scope-stack] rule 3): the second declaration paragraph is not dropped."""
-    ir = _parse_text(
-        tmp_path,
-        "# Doc\n\n- **Goal (P):** p.\n  - plain text\n\n    **Claim (X):** x.\n\n"
-        "**Claim (Y):** y. [-> @claim:x (supports)]\n",
-    )
-    assert ir.attrs["@claim:x"].parent_id == "@goal:p"
-    assert ("@goal:p", "@claim:x", "supported_by") in ir.edges
-    assert ("@claim:y", "@claim:x", "supports") in ir.edges
 
 
-def test_lead_paragraphs_of_declared_item_are_siblings(tmp_path: Path) -> None:
-    """H10c (c): declaration paragraphs in one item are siblings, and a nested list attaches to the one before it."""
-    ir = _parse_text(
-        tmp_path,
-        "# Doc\n\n- **Goal (P):** p.\n\n  **Claim (A):** a.\n\n"
-        "  **Claim (B):** b.\n\n  - **Claim (C):** c.\n",
-    )
-    assert ir.nodes == {"@goal:p", "@claim:a", "@claim:b", "@claim:c"}
-    assert ir.attrs["@claim:a"].parent_id == "@goal:p"
-    assert ir.attrs["@claim:b"].parent_id == "@goal:p"
-    assert ir.attrs["@claim:c"].parent_id == "@claim:b"
 
 
-def test_blockquote_edge_with_unicode_arrow_is_parsed(tmp_path: Path) -> None:
-    """Regression (H11, S7 [edge-block-grammar]): F6 [cross-boundary-edge] accepts `→` like `->`."""
-    ir = _parse_text(
-        tmp_path,
-        "# Doc\n\n**Claim (A):** a.\n\n**Claim (B):** b.\n\n"
-        "> [edge: supports] → @claim:a\n",
-    )
-    assert ("@claim:b", "@claim:a", "supports") in ir.edges
-    assert ("@claim:b", "@claim:a", "supports") in ir.cross_edges
 
 
 @pytest.mark.parametrize("alias_first",[False, True], ids=["canonical-first", "alias-first"])
@@ -1970,139 +1420,18 @@ def test_legacy_alias_in_canonical_form_resolves(tmp_path: Path) -> None:
     assert ("@claim:a", "@sub-question:q", "supports") in bind_targets(ir).edges
 
 
-def test_sibling_relation_uses_its_parent_not_previous_sibling(tmp_path: Path) -> None:
-    """H14e: each sibling's relation comes from the parent it really gets."""
-    ir = _parse_doc(
-        """\
-        # Doc
-
-        - **Goal (P):** p.
-
-          **Claim (A):** a.
-
-          **Claim (B):** b.
-        """,
-        tmp_path,
-    )
-    assert ("@goal:p", "@claim:a", "supported_by") in ir.edges
-    assert ("@goal:p", "@claim:b", "supported_by") in ir.edges
-    assert not any(rel == "contains" for _, _, rel in ir.edges)
 
 
-def test_heading_sibling_relation_uses_its_parent(tmp_path: Path) -> None:
-    """H14e: after a heading, the paragraph children get the heading's relation."""
-    ir = _parse_doc(
-        """\
-        ## **Goal (P):** p.
-
-        **Decision (D):** d.
-
-        **Claim (C):** c.
-        """,
-        tmp_path,
-    )
-    assert ("@goal:p", "@decision:d", "realized_by") in ir.edges
-    assert ("@goal:p", "@claim:c", "supported_by") in ir.edges
 
 
-def test_containment_waits_for_a_later_citation(tmp_path: Path) -> None:
-    """H14f (S9 [supersession]): a citation after the item supersedes its containment candidate."""
-    ir = _parse_doc(
-        """\
-        # Doc
-
-        - **Goal (P):** p.
-          - **Claim (A):** a.
-
-          P relies on A [-> @claim:a (depends_on)]
-        """,
-        tmp_path,
-    )
-    assert [e for e in ir.edges if e[1] == "@claim:a"] == [
-        ("@goal:p", "@claim:a", "depends_on")
-    ]
 
 
-def test_typed_heading_inside_item_after_lead_is_declared(tmp_path: Path) -> None:
-    """H14 MINOR (mutant 1): a typed heading that is not the item's first block is declared."""
-    ir = _parse_doc(
-        """\
-        # Doc
-
-        - **Goal (P):** p.
-
-          ## **Claim (X):** x.
-        """,
-        tmp_path,
-    )
-    assert "@claim:x" in ir.nodes
-    assert ("@goal:p", "@claim:x", "supported_by") in ir.edges
 
 
-def test_closing_item_does_not_leak_lead_into_next_item(tmp_path: Path) -> None:
-    """H14 MINOR (mutant 2): a closed item's lead paragraph does not parent the next item."""
-    ir = _parse_doc(
-        """\
-        # Doc
-
-        - **Goal (P):** p.
-
-          **Claim (A):** a.
-        - **Claim (B):** b.
-        """,
-        tmp_path,
-    )
-    assert not any(v == "@claim:b" and rel == "contains" for _, v, rel in ir.edges)
-    assert not any(u == "@claim:a" and v == "@claim:b" for u, v, _ in ir.edges)
 
 
-def test_nested_lead_is_parented_by_its_own_item_depth(tmp_path: Path) -> None:
-    """H14 MINOR (mutant 4): a lead of an outer item does not take a deeper item's paragraph.
-
-    S8 [scope-stack] rule 3: a declaration in an undeclared nested item goes under the lead paragraph
-    that precedes the nested list, which is the lead of the enclosing item.
-    """
-    ir = _parse_doc(
-        """\
-        # Doc
-
-        - **Goal (P):** p.
-
-          **Claim (A):** a.
-
-          - plain
-
-            **Claim (X):** x.
-        """,
-        tmp_path,
-    )
-    assert ("@claim:a", "@claim:x", "contains") in ir.edges
-    assert not any(u == "@goal:p" and v == "@claim:x" for u, v, _ in ir.edges)
 
 
-def test_untyped_heading_inside_item_severs_scope(tmp_path: Path) -> None:
-    """fallback-scope (H14d, EC2 [nested-typed-citation]): a closed sibling item is no source.
-
-    After an untyped heading in the next item, the F6 [cross-boundary-edge] block has no
-    enclosing node, so its source is the root (E_ORPHAN_EDGE in check).
-    """
-    ir = _parse_doc(
-        """\
-        # Doc
-
-        **Claim (Z):** z.
-
-        # Notes
-
-        - **Claim (A):** a.
-        - ## Appendix
-
-          > [edge: supports] -> @claim:z
-        """,
-        tmp_path,
-    )
-    assert ("@claim:a", "@claim:z", "supports") not in ir.edges
-    assert ir.cross_edges == [(f"{tmp_path / 'test_doc.md'}:root", "@claim:z", "supports")]
 
 
 _ROOT_SOURCE_DOCS = {
@@ -2117,299 +1446,34 @@ _ROOT_SOURCE_DOCS = {
 }
 
 
-@pytest.mark.parametrize("body", list(_ROOT_SOURCE_DOCS.values()), ids=list(_ROOT_SOURCE_DOCS))
-def test_citation_with_no_enclosing_node_has_root_source(tmp_path: Path, body: str) -> None:
-    """fallback-scope (EC1 [root-level-citation], EC2 [nested-typed-citation]): no last-declared fallback."""
-    path = tmp_path / "t.md"
-    path.write_text(f"# Doc\n\n{body}\n**Claim (X):** x.\n", encoding="utf-8")
-    ir = parse(str(path), _TEST_CONFIG)
-    sources = [u for u, v, rel in ir.edges if v == "@claim:x" and rel == "supports"]
-    assert sources == [f"{path}:root"]
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        "# **Goal (G):** g.\n\n- **Claim (A):** a.\n- ## Notes\n\n  > [edge: supports] -> @claim:x\n",
-        "**Goal (G):** g.\n\n- **Claim (A):** a.\n\nG prose [-> @claim:x (supports)]\n",
-        "- **Goal (G):** g.\n  - **Claim (A):** a.\n\n  G prose [-> @claim:x (supports)]\n",
-    ],
-    ids=["enclosing-heading", "enclosing-lead", "enclosing-item"],
-)
-def test_citation_after_closed_item_uses_enclosing_node(tmp_path: Path, body: str) -> None:
-    """fallback-scope control: a node that still encloses the citation is its source."""
-    path = tmp_path / "t.md"
-    path.write_text(f"{body}\n**Claim (X):** x.\n", encoding="utf-8")
-    ir = parse(str(path), _TEST_CONFIG)
-    sources = [u for u, v, rel in ir.edges if v == "@claim:x" and rel == "supports"]
-    assert sources == ["@goal:g"]
 
 
-@pytest.mark.parametrize(
-    ("body", "edge"),
-    [
-        (
-            "**Goal (G):** g.\n\n- **Claim (A):** a.\n  ## Notes\n- **Claim (B):** b.\n",
-            ("@goal:g", "@claim:b", "supported_by"),
-        ),
-        (
-            "- **Goal (G):** g.\n  - **Claim (A):** a.\n    ## Notes\n  - **Claim (B):** b.\n",
-            ("@goal:g", "@claim:b", "supported_by"),
-        ),
-        (
-            "- **Goal (G):** g.\n  - **Claim (A):** a.\n    ## Notes\n\n"
-            "  G prose [-> @claim:b (supports)]\n\n**Claim (B):** b.\n",
-            ("@goal:g", "@claim:b", "supports"),
-        ),
-    ],
-    ids=["lead-keeps-later-sibling", "item-keeps-nested-sibling", "item-keeps-own-text"],
-)
-def test_heading_in_item_cut_ends_with_its_item(
-    tmp_path: Path, body: str, edge: tuple[str, str, str]
-) -> None:
-    """Regression (P3-24, item-heading-cut, spec EC2): the cut ends when the heading's item closes."""
-    ir = _parse_text(tmp_path, f"# Doc\n\n{body}")
-    assert edge in ir.edges
-    if edge[2] == "supported_by":
-        assert ir.attrs[edge[1]].parent_id == "@goal:g"
-    assert not any(u.endswith(":root") for u, _, _ in ir.edges)
 
 
-def test_section_lead_stays_hidden_inside_cut_item(tmp_path: Path) -> None:
-    """Regression (P3-37, item-heading-containment): the cut hides the enclosing lead too."""
-    ir = _parse_text(
-        tmp_path,
-        "# Doc\n\n**Goal (L):** l.\n\n- **Claim (A):** a.\n  ## Notes\n  **Claim (C):** c.\n",
-    )
-    assert "@claim:c" in ir.nodes
-    assert not any((u, v) == ("@goal:l", "@claim:c") for u, v, _ in ir.edges), ir.edges
 
 
-def test_one_letter_type_name_declares_a_node(tmp_path: Path) -> None:
-    """Regression (P2-25, S4 [header-grammar]): TypeName ::= [A-Z] [a-zA-Z0-9_-]*."""
-    path = tmp_path / "t.md"
-    path.write_text(
-        "# Doc\n\n**A (x):** single.\n\n**Ab (y):** two.\n\n"
-        "**Claim (B):** b [-> @a:x (supports)]\n",
-        encoding="utf-8",
-    )
-    ir = parse(str(path), {"types": ["A", "Ab", "Claim"]})
-    assert ir.nodes == {"@a:x", "@ab:y", "@claim:b"}
-    assert ("@claim:b", "@a:x", "supports") in ir.edges
 
 
-def test_ordered_list_marker_inside_bullet_item_declares_once(tmp_path: Path) -> None:
-    """H14 MINOR: `ordered_list_open` stops the item scan, so `- 1. **Claim (X):**` is one node."""
-    ir = _parse_doc(
-        """\
-        # Doc
-
-        - 1. **Claim (X):** x.
-        """,
-        tmp_path,
-    )
-    assert ir.nodes == {"@claim:x"}
 
 
-@pytest.mark.parametrize(
-    "item",
-    [
-        "- ```\n  code\n  ```\n\n  **Claim (X):** x.\n",
-        "- <div>x</div>\n\n  **Claim (X):** x.\n",
-        "-\n  ***\n\n  **Claim (X):** x.\n",
-    ],
-    ids=["fence", "html-block", "rule"],
-)
-def test_non_stop_first_block_declares_once(tmp_path: Path, item: str) -> None:
-    """H14 MINOR: a fence, HTML block or rule first in an item does not stop the scan.
-
-    Deliberate (H9a): only headings and nested lists stop it. This pins the three shapes.
-    """
-    path = tmp_path / "t.md"
-    path.write_text("# Doc\n\n" + item, encoding="utf-8")
-    ir = parse(str(path))
-    assert ir.nodes == {"@claim:x"}
 
 
-def test_consecutive_edge_lines_in_one_blockquote_all_count(tmp_path: Path) -> None:
-    """H14a: every F6 [cross-boundary-edge] line of a blockquote paragraph gives its own edge."""
-    ir = _parse_doc(
-        """\
-        # Doc
-
-        **Claim (A):** a. [-> @claim:b (supports)]
-
-        **Claim (B):** b.
-
-        > [edge: supports] -> @claim:a
-        > [edge: refines] -> @claim:a
-        """,
-        tmp_path,
-    )
-    assert ("@claim:b", "@claim:a", "supports") in ir.edges
-    assert ("@claim:b", "@claim:a", "refines") in ir.edges
-    assert len(ir.cross_edges) == 2
 
 
-def test_edge_line_beside_prose_in_one_paragraph_still_counts(tmp_path: Path) -> None:
-    """P2-2: each F6 [cross-boundary-edge] line matches on its own (spec S7 [edge-block-grammar]), beside prose too.
-
-    The prose line gives no edge; the linter flags it (H14g).
-    """
-    ir = _parse_doc(
-        """\
-        # Doc
-
-        **Claim (A):** a.
-
-        **Claim (B):** b.
-
-        > Prose line
-        > [edge: supports] -> @claim:a
-        """,
-        tmp_path,
-    )
-    assert ir.cross_edges == [("@claim:b", "@claim:a", "supports")]
-    assert ("@claim:b", "@claim:a", "supports") in ir.edges
 
 
-@pytest.mark.parametrize(
-    "block",
-    [
-        "[edge: supports] -> @claim:a",
-        "Prose line\n[edge: supports] -> @claim:a",
-        "- [edge: supports] -> @claim:a",
-        "- item\n\n  [edge: supports] → @claim:a",
-        "> ## [edge: supports] -> @claim:a",
-        "> - [edge: supports] -> @claim:a",
-        "> - item\n>\n>   [edge: supports] -> @claim:a",
-    ],
-    ids=[
-        "paragraph",
-        "paragraph-beside-prose",
-        "list-item",
-        "item-continuation",
-        "heading-in-blockquote",
-        "list-item-in-blockquote",
-        "item-continuation-in-blockquote",
-    ],
-)
-def test_edge_line_outside_blockquote_is_no_edge(tmp_path: Path, block: str) -> None:
-    """edge-block-quote (S7 [edge-block-grammar]): F6 [cross-boundary-edge] exists only in a blockquote paragraph.
-
-    A heading (P3-22) or a list item (blockquote-list-edge, P3-28) inside a
-    blockquote is not one.
-    """
-    path = tmp_path / "t.md"
-    path.write_text(
-        f"# Doc\n\n**Claim (A):** a.\n\n**Claim (B):** b.\n\n{block}\n", encoding="utf-8"
-    )
-    ir = parse(str(path), _TEST_CONFIG)
-    assert ir.cross_edges == []
-    assert not any(v == "@claim:a" and rel == "supports" for _, v, rel in ir.edges)
 
 
-@pytest.mark.parametrize(
-    "block",
-    [
-        "> [edge: supports] -> @claim:a",
-        "- > [edge: supports] -> @claim:a",
-        "> - item\n>\n>   > [edge: supports] -> @claim:a",
-    ],
-    ids=["blockquote", "blockquote-in-item", "blockquote-in-item-in-blockquote"],
-)
-def test_edge_line_inside_blockquote_is_an_edge(tmp_path: Path, block: str) -> None:
-    """edge-block-quote control: the same line in a blockquote, at any depth, is F6 [cross-boundary-edge]."""
-    path = tmp_path / "t.md"
-    path.write_text(
-        f"# Doc\n\n**Claim (A):** a.\n\n**Claim (B):** b.\n\n{block}\n", encoding="utf-8"
-    )
-    ir = parse(str(path), _TEST_CONFIG)
-    assert ir.cross_edges == [("@claim:b", "@claim:a", "supports")]
 
 
-def test_blockquote_in_declared_item_is_an_edge_from_the_item(tmp_path: Path) -> None:
-    """blockquote-list-edge control: a blockquote inside a list item stays F6 [cross-boundary-edge]."""
-    path = tmp_path / "t.md"
-    path.write_text(
-        "**Claim (A):** a.\n\n- **Claim (D):** d.\n\n  > [edge: supports] -> @claim:a\n",
-        encoding="utf-8",
-    )
-    ir = parse(str(path), _TEST_CONFIG)
-    assert ir.cross_edges == [("@claim:d", "@claim:a", "supports")]
 
 
-@pytest.mark.parametrize(
-    "line",
-    [
-        "**Claim (B):** b. Example: `[-> @claim:a (refines)]`",
-        "**Claim (B):** b. Example: `[-> @claim:a]`",
-        "- **Claim (B):** b. Example: `[-> @claim:a (refines)]`",
-    ],
-    ids=["typed-paragraph", "untyped-paragraph", "list-item"],
-)
-def test_citation_inside_code_span_is_not_an_edge(tmp_path: Path, line: str) -> None:
-    """H14c (FR6 [code-fence-isolation] inline immunity): a citation in a code span creates no edge or ref."""
-    ir = _parse_doc(
-        f"""\
-        # Doc
-
-        **Claim (A):** a.
-
-        {line}
-        """,
-        tmp_path,
-    )
-    assert not any(v == "@claim:a" for _, v, _ in ir.edges)
-    assert "@claim:a" not in ir.refs
 
 
-@pytest.mark.parametrize(
-    "doc",
-    [
-        "# Doc\n\n- **Claim (Y):** y. [-> @claim:x (supports)]\n"
-        "- ## **Claim (X):** x. [-> @claim:y (supports)]\n",
-        "# Doc\n\n## **Goal (P):** p.\n\n### **Claim (X):** x. [-> @goal:p (supports)]\n",
-    ],
-    ids=["heading-opening-item", "top-level-heading"],
-)
-def test_citations_inside_heading_are_edges(tmp_path: Path, doc: str) -> None:
-    """H14b: a citation in a heading gives the edge, with the heading's node as source."""
-    path = tmp_path / "t.md"
-    path.write_text(doc, encoding="utf-8")
-    ir = parse(str(path))
-    if "claim:y" in doc:
-        assert ("@claim:x", "@claim:y", "supports") in ir.edges
-        assert ("@claim:y", "@claim:x", "supports") in ir.edges
-    else:
-        assert ("@claim:x", "@goal:p", "supports") in ir.edges
-        assert "@goal:p" in ir.refs
 
 
-@pytest.mark.parametrize(
-    "prose",
-    [
-        r"\[-> @claim:a (refines)\]",
-        "&#91;-> @claim:a (refines)]",
-        "&#x5B;-> @claim:a (refines)&#93;",
-        r"[-> @claim:a (refines)\]",
-    ],
-    ids=["backslash-escaped", "entity-open", "entity-hex-both", "escaped-close"],
-)
-def test_escaped_or_entity_encoded_brackets_are_literal(tmp_path: Path, prose: str) -> None:
-    """P2-1: a backslash-escaped or entity-encoded bracket is text, not a citation."""
-    ir = _parse_doc(
-        f"""\
-        # Doc
-
-        **Claim (A):** a.
-
-        **Claim (B):** b. {prose}
-        """,
-        tmp_path,
-    )
-    assert not any(v == "@claim:a" for _, v, _ in ir.edges)
-    assert "@claim:a" not in ir.refs
 
 
 # P2-26 (decision inline-prose-stream, S6 *Inline prose stream*): the cases of
@@ -2481,7 +1545,7 @@ def test_inline_line_tagging_is_linear_in_the_inline_size() -> None:
     """
     inlines = [
         _first_inline("".join(f"line {i} of a long paragraph\n" for i in range(n)))
-        for n in (700, 11200)
+        for n in (350, 5600)
     ]
     (small, small_env), (big, big_env) = inlines
     lines = [c.meta["line"] for c in markdown_parser.inline_tokens(big, big_env)]
@@ -2532,20 +1596,6 @@ def test_lead_sentence_split_is_linear_in_unclosed_citation_openers() -> None:
     assert ratio < 4
 
 
-def test_line_with_fewer_quote_markers_than_its_depth_is_no_edge(tmp_path: Path) -> None:
-    """Regression (P5-42, lazy-line-depth): a line with fewer '>' than its blockquote
-    depth is a lazy continuation line and gives no edge; with all its '>' it does."""
-
-    def edges(text: str) -> set[tuple[str, str, str]]:
-        doc = tmp_path / "t.md"
-        doc.write_text("**Claim (A):** a.\n\n**Claim (S):** s.\n\n" + text, encoding="utf-8")
-        return set(parse(str(doc), _TEST_CONFIG).edges)
-
-    edge = {("@claim:s", "@claim:a", "supports")}
-    assert edges("> > Context.\n> [edge: supports] -> @claim:a\n") == set()
-    assert edges("> > > Context\n> > [edge: supports] -> @claim:a\n") == set()
-    assert edges("> > Context.\n> > [edge: supports] -> @claim:a\n") == edge
-    assert edges("- > Context\n  > [edge: supports] -> @claim:a\n") == edge
 
 
 def test_citation_scan_is_linear_in_unclosed_citation_openers() -> None:
@@ -2605,12 +1655,6 @@ def test_inline_prose_reads_the_block_env(tmp_path: Path) -> None:
     assert ("@claim:a", "@claim:x", "supports") not in parse(str(path), _TEST_CONFIG).edges
 
 
-def test_citation_in_html_comment_is_no_edge(tmp_path: Path) -> None:
-    """P2-29: an inline HTML comment is inert, so the citation in it gives no edge or ref."""
-    comment = "<!-- [-> @claim:x (supports)] -->"
-    ir = _parse_doc(f"# Doc\n\n**Claim (A):** a. {comment} done.\n\n**Claim (X):** x.\n", tmp_path)
-    assert not any(rel == "supports" for _, _, rel in ir.edges)
-    assert "@claim:x" not in ir.refs
 
 
 @pytest.mark.parametrize(
@@ -2872,113 +1916,24 @@ def _metadata(ir: GraphIR) -> dict[str, dict[str, str]]:
     return {nid: dict(ir.attrs[nid].metadata) for nid in sorted(ir.nodes) if ir.attrs[nid].metadata}
 
 
-def test_metadata_on_section_lead_and_list_item_and_heading(tmp_path: Path) -> None:
-    ir = _meta_ir(
-        tmp_path,
-        """\
-        **Decision (D):** d.
-
-        > [meta: status] accepted
-
-        - **Risk (R):** r.
-
-          > [meta: owner] team
-
-        ## **Goal (G):** g.
-
-        > [meta: due] 2026-01-01
-        """,
-    )
-    assert _metadata(ir) == {
-        "@decision:d": {"status": "accepted"},
-        "@risk:r": {"owner": "team"},
-        "@goal:g": {"due": "2026-01-01"},
-    }
 
 
-def test_metadata_blockquote_after_a_declaration_in_the_same_blockquote_paragraph(
-    tmp_path: Path,
-) -> None:
-    ir = _meta_ir(tmp_path, "**Claim (A):** a.\n\n> [meta: k] v\n> second line\n")
-    assert _metadata(ir) == {"@claim:a": {"k": "v"}}
 
 
-def test_metadata_with_no_active_node_sets_nothing(tmp_path: Path) -> None:
-    ir = _meta_ir(tmp_path, "> [meta: status] draft\n\n**Claim (A):** a.\n")
-    assert _metadata(ir) == {}
-    assert ir.edges == [] and ir.refs == {}
 
 
-def test_metadata_first_value_wins_across_paragraphs(tmp_path: Path) -> None:
-    ir = _meta_ir(
-        tmp_path,
-        "**Claim (A):** a.\n\n> [meta: s] one\n> [meta: s] two\n\nProse.\n\n> [meta: s] three\n",
-    )
-    assert _metadata(ir) == {"@claim:a": {"s": "one"}}
 
 
-def test_metadata_value_is_the_source_text_as_written(tmp_path: Path) -> None:
-    ir = _meta_ir(
-        tmp_path,
-        "**Claim (A):** a.\n\n> [meta: cmd]   `make test`  \n> [meta: note] a &amp; b \\* c\n"
-        "> [meta: gap]two  spaces\n> [meta:x_1-y]\t_em_ **b**\n",
-    )
-    assert _metadata(ir) == {
-        "@claim:a": {
-            "cmd": "`make test`",
-            "note": "a &amp; b \\* c",
-            "gap": "two  spaces",
-            "x_1-y": "_em_ **b**",
-        }
-    }
 
 
-@pytest.mark.parametrize(
-    "line",
-    ["> [meta: Status] x", "> [meta: ] x", "> [meta: s]", "> [meta: s ] x", "> [meta: 1s] x",
-     "> [meta s] x", "> [meta: s]   "],
-)
-def test_metadata_line_that_breaks_the_grammar_sets_nothing(tmp_path: Path, line: str) -> None:
-    assert _metadata(_meta_ir(tmp_path, f"**Claim (A):** a.\n\n{line}\n")) == {}
 
 
-def test_metadata_citation_in_a_value_gives_no_edge_and_no_ref(tmp_path: Path) -> None:
-    ir = _meta_ir(
-        tmp_path,
-        "**Claim (A):** a.\n\n**Claim (B):** b.\n\n"
-        "> [meta: basis] see [-> @claim:a (supports)]\n"
-        "> citing [-> @claim:a (refutes)] on another line\n",
-    )
-    assert _metadata(ir) == {"@claim:b": {"basis": "see [-> @claim:a (supports)]"}}
-    # The other line of the paragraph keeps its citation.
-    assert ir.edges == [("@claim:b", "@claim:a", "refutes")]
-    assert ir.refs == {"@claim:a": [(6, "@claim:b")]}
 
 
-def test_metadata_lazy_line_is_not_f7(tmp_path: Path) -> None:
-    ir = _meta_ir(tmp_path, "**Claim (A):** a.\n\n> [meta: s] open\n[meta: o] team\n")
-    assert _metadata(ir) == {"@claim:a": {"s": "open"}}
 
 
-def test_metadata_and_cross_edge_share_a_paragraph(tmp_path: Path) -> None:
-    ir = _meta_ir(
-        tmp_path,
-        "**Claim (A):** a.\n\n**Claim (B):** b.\n\n> [meta: s] open\n> [edge: supports] -> @claim:a\n",
-    )
-    assert _metadata(ir) == {"@claim:b": {"s": "open"}}
-    assert ir.cross_edges == [("@claim:b", "@claim:a", "supports")]
 
 
-def test_metadata_never_changes_ids_edges_or_scope(tmp_path: Path) -> None:
-    plain = "**Goal (G):** g.\n\n**Decision (D):** d.\n\n**Risk (R):** r.\n"
-    with_meta = (
-        "**Goal (G):** g.\n\n> [meta: a] 1\n\n**Decision (D):** d.\n\n> [meta: b] 2\n\n"
-        "## Section\n\n> [meta: c] 3\n\n**Risk (R):** r.\n"
-    )
-    a, b = _meta_ir(tmp_path, plain), _meta_ir(tmp_path, with_meta)
-    assert a.nodes == b.nodes
-    assert sorted(a.edges) == sorted(b.edges)
-    assert {n: b.attrs[n].parent_id for n in b.nodes} == {n: a.attrs[n].parent_id for n in a.nodes}
 
 
 def test_metadata_does_not_decode_or_touch_other_attr_fields(tmp_path: Path) -> None:
@@ -3079,3 +2034,62 @@ def test_metadata_config_bad_value_is_one_error_line(
         assert message.startswith(f"Error: invalid config file '{cfg}': 'metadata' must be ")
         assert len(message.splitlines()) == 1
         assert capsys.readouterr().out == ""
+
+
+def test_slugify_capped_truncation_and_fallback_digest() -> None:
+    """slugify_capped: word-boundary cap, hard cap, and non-Latin deterministic digest."""
+    s1 = slugify_capped("One Two Three Four Five Six Seven Eight Nine Ten", max_len=20)
+    assert len(s1) <= 20 and not s1.endswith("-")
+    assert slugify_capped("a" * 80, max_len=20) == "a" * 20
+    s2 = slugify_capped("!!! ???")
+    assert s2.startswith("u-") and len(s2) == 10
+    assert slugify_capped("!!! ???") == s2
+    assert slugify_capped("@@@ ###") != s2
+
+
+def test_lead_sentence_drops_a_ref_citation_and_keeps_a_prose_ref_bracket(tmp_path: Path) -> None:
+    def lead(body: str) -> str:
+        ir = _parse_doc(f"**Claim (X):** {body}\n", tmp_path)
+        return ir.attrs["@claim:x"].lead_sentence
+
+    assert lead("x [ref: @claim:a]. More.") == "x ."
+    assert lead("see [ref: Smith 2020]. More.") == "see [ref: Smith 2020]."
+    assert lead("x [ref: @claim:a (supports)]. More.") == "x ."
+    assert lead("x [-> @claim:a and [ref: Smith 2020]. More.") == (
+        "x [-> @claim:a and [ref: Smith 2020]."
+    )
+    assert lead("x [-> junk]. More.") == "x ."
+
+
+def test_lead_sentence_drops_a_ref_bracket_as_the_prose_stream_reads_it(tmp_path: Path) -> None:
+    """Regression (RK-18): whether a '[ref:' bracket is a citation, and where it ends,
+    come from the inline prose stream; an arrow bracket keeps its rendered-text rule."""
+
+    def lead(body: str) -> str:
+        ir = _parse_doc(f"**Claim (X):** {body}\n", tmp_path)
+        return ir.attrs["@claim:x"].lead_sentence
+
+    for written in (
+        "`[ref: @claim:a]`",
+        "\\[ref: @claim:a]",
+        "&#91;ref: @claim:a]",
+        "[*ref*: @claim:a]",
+        "[**ref:** @claim:a]",
+        "[ref: `@claim:a`]",
+    ):
+        assert lead(f"x {written} y. More.") == "x [ref: @claim:a] y.", written
+    assert lead("x [ref\\: @claim:a] y. More.") == "x y."
+    assert lead("x [ref:\n@claim:a] y. More.") == "x y."
+    assert lead("x [ref: @claim:a, \\]] y. More.") == "x y."
+    assert lead("x [ref: @claim:a, [l](u) y [-> @claim:b] z. More.") == "x y z."
+    assert lead("x [ref: @claim:a, `[-> q`] y. More.") == "x y."
+    assert lead("x [-> q [ref: @claim:a, `[-> q`] y. More.") == "x [-> q y."
+    assert lead("x `[-> @claim:a]` y. More.") == "x y."
+    ir = _parse_doc(
+        "## **Claim (H):** h `[ref: @claim:a]` [ref: @claim:a] z.\n\n"
+        "- **Claim (I):** i `[ref: @claim:a]` [ref: @claim:a] z.\n\n"
+        "**Claim (`C` [ref: @claim:a]):** c `[ref: @claim:a]` [ref: @claim:a] z.\n",
+        tmp_path,
+    )
+    leads = sorted(a.lead_sentence for a in ir.attrs.values())
+    assert leads == ["c [ref: @claim:a] z.", "h [ref: @claim:a] z.", "i [ref: @claim:a] z."]

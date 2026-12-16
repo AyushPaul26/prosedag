@@ -1395,3 +1395,41 @@ def test_spec_header_ws_matches_the_parser(tmp_path: Path) -> None:
     s4 = _section(_SPEC_TEXT, "### 3.1 **S4 [`header-grammar`]** Node Declaration Header Grammar (Forms F1 [node-declaration] & F2 [qualified-declaration])")
     assert "`HeaderWs` is one or more spaces or tabs." in s4
     assert "each whitespace (spaces or tabs) and `[@Alias]`" in s4
+
+
+_FRAMING_RE = re.compile(r"legacy|retired|deprecated|design[- ][ab]\b", re.IGNORECASE)
+_EMPHASIS_SHAPES = ("single asterisks", "single underscores", "emphasis around Strong")
+
+
+def test_linter_source_has_no_framing_words() -> None:
+    """Regression (P4-41, P4-24): no message, name, comment or docstring in the linter
+    calls a form legacy or retired or names a design draft; the module docstring
+    lists W_EMPHASIS_HEADER."""
+    import prosedag.linter
+
+    source = Path(prosedag.linter.__file__).read_text(encoding="utf-8")
+    assert [ln for ln in source.splitlines() if _FRAMING_RE.search(ln)] == []
+    package = Path(prosedag.linter.__file__).parent
+    label = re.compile(r"design[- ]b", re.IGNORECASE)
+    assert [p for p in package.rglob("*.py") if label.search(p.read_text(encoding="utf-8"))] == []
+    doc = prosedag.linter.__doc__ or ""
+    entry = doc[doc.index("W_EMPHASIS_HEADER") :]
+    for shape in _EMPHASIS_SHAPES:
+        assert shape in entry, entry
+
+
+def test_emphasis_header_notes_name_the_three_header_shapes() -> None:
+    """Regression (P4-51, P4-24): the --schema lint note and the syntax guide name every
+    header shape W_EMPHASIS_HEADER flags, and no comment case."""
+    from prosedag.cli._manifest import COMMANDS
+
+    lint_entry = next(c for c in COMMANDS if c["name"] == "lint")["description"]
+    clause = lint_entry[lint_entry.index("W_EMPHASIS_HEADER") : lint_entry.index("E_FILE_NOT_FOUND")]
+    for words in _EMPHASIS_SHAPES:
+        assert words in clause, (words, clause)
+    assert "comment" not in clause and not _FRAMING_RE.search(clause), clause
+    guide = Path(__file__).resolve().parents[2] / "docs" / "syntax_guide.md"
+    paragraph = next(p for p in guide.read_text(encoding="utf-8").split("\n\n") if "W_EMPHASIS_HEADER" in p)
+    for words in (_EMPHASIS_SHAPES[0], _EMPHASIS_SHAPES[1], "emphasis around bold"):
+        assert words in paragraph, (words, paragraph)
+    assert "comment" not in paragraph and not _FRAMING_RE.search(paragraph), paragraph
