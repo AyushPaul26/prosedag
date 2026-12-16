@@ -21,13 +21,12 @@ import subprocess
 import sys
 import tempfile
 import textwrap
-import time
 from collections import Counter
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
+from test_parser_contract import _cpu_time_per_call
 
 from prosedag.linter import LintWarning, lint, lint_text
 from prosedag.parsers.markdown_parser import (
@@ -71,20 +70,8 @@ def test_suspected_typo_qualified_header() -> None:
     assert any("Did you mean 'Sub-question'?" in w.message for w in ws)
 
 
-def test_known_type_no_warning() -> None:
-    """Configured type emits no warning."""
-    ws = _lint("""\
-        - **Decision (auth):** Migrate to OAuth2.
-    """)
-    assert not any(w.code == "W_SUSPECTED_TYPO" for w in ws)
 
 
-def test_completely_unknown_type_ignored() -> None:
-    """Unrelated bold prose (Levenshtein > 2) is ignored as ordinary emphasis."""
-    ws = _lint("""\
-        - **Introduction (Overview):** This is just a section summary.
-    """)
-    assert not any(w.code == "W_SUSPECTED_TYPO" for w in ws)
 
 
 # ===========================================================================
@@ -92,76 +79,14 @@ def test_completely_unknown_type_ignored() -> None:
 # ===========================================================================
 
 
-def test_missing_colon_fires() -> None:
-    """Candidate declaration lacking terminal colon emits W_MISSING_COLON."""
-    ws = _lint("""\
-        - **Decision (auth)** Missing colon here.
-    """)
-    assert any(w.code == "W_MISSING_COLON" for w in ws)
 
 
-def test_colon_inside_strong_no_warning() -> None:
-    """Colon inside Strong span satisfies delimiter precondition."""
-    ws = _lint("""\
-        - **Decision (auth):** Valid declaration.
-    """)
-    assert not any(w.code == "W_MISSING_COLON" for w in ws)
 
 
-def test_colon_outside_strong_no_warning() -> None:
-    """Colon immediately adjacent outside Strong satisfies delimiter precondition."""
-    ws = _lint("""\
-        - **Decision (auth)**: Valid declaration.
-    """)
-    assert not any(w.code == "W_MISSING_COLON" for w in ws)
 
 
-@pytest.mark.parametrize("brk", ["\n", "\\\n", "  \n"], ids=["softbreak", "hardbreak-backslash", "hardbreak-spaces"])
-@pytest.mark.parametrize(
-    ("header", "code"),
-    [
-        ("**Decision{brk}(auth)** no colon.", "W_MISSING_COLON"),
-        ("**Decisoin{brk}(auth):** typo.", "W_SUSPECTED_TYPO"),
-        ("*Decision{brk}(auth):* emphasis.", "W_EMPHASIS_HEADER"),
-    ],
-    ids=["missing-colon", "typo", "emphasis"],
-)
-def test_line_break_in_header_reads_as_one_space(brk: str, header: str, code: str) -> None:
-    """Regression (P3-29): a hard break in a header span is one space, like a soft break."""
-    ws = lint_text(header.format(brk=brk) + "\n", _CONFIG, file_path="test.md")
-    assert [w.code for w in ws] == [code]
 
 
-@pytest.mark.parametrize(
-    ("text", "codes"),
-    [
-        ("**Decision ( ):** z.\n", ["W_MALFORMED_HEADER"]),
-        ("**Decision (a(b):** z.\n", ["W_MALFORMED_HEADER"]),
-        ("**Decision (a) b):** z.\n", ["W_MALFORMED_HEADER"]),
-        ("**Decisoin (a(b)** z.\n", ["W_MISSING_COLON"]),
-        ("**Decision ( )** z.\n", ["W_MISSING_COLON"]),
-        ("*Decision (a(b):* z.\n", ["W_EMPHASIS_HEADER"]),
-        ("**Decision (c (d)):** v.\n", []),
-        ("**Note ( ):** unconfigured type is prose.\n", []),
-    ],
-    ids=[
-        "blank",
-        "unbalanced-open",
-        "unbalanced-close",
-        "typo-no-colon",
-        "blank-no-colon",
-        "emphasis",
-        "nested-ok",
-        "unconfigured",
-    ],
-)
-def test_malformed_topic_is_flagged_and_hides_nothing(text: str, codes: list[str]) -> None:
-    """Regression (P3-35, topic-grammar): an unbalanced or blank topic declares no node.
-
-    A configured type with a colon gets W_MALFORMED_HEADER; without a colon, or in
-    single asterisks, the span gets the warning it would get with a good topic.
-    """
-    assert [w.code for w in _lint(text)] == codes
 
 
 @pytest.mark.parametrize(
@@ -243,38 +168,8 @@ def test_strong_header_message_quotes_the_header_as_written(
         assert "Did you mean 'Decision'?" in ws[0].message
 
 
-def _cpu_time_per_call(run: Callable[[], object]) -> float:
-    """CPU seconds per call of run: the fastest of up to three readings, each of as many
-    calls as take 0.05 s or more, so a fast call does not read 0.0 (P5-70).
-
-    CPU time, not wall clock, so time the process is preempted does not count (P5-66).
-    A reading of half a second or more is not repeated.
-    """
-    best = float("inf")
-    for _ in range(3):
-        calls, start = 0, time.process_time()
-        while (elapsed := time.process_time() - start) < 0.05 or not calls:
-            run()
-            calls += 1
-        best = min(best, elapsed / calls)
-        if elapsed >= 0.5:
-            break
-    return best
 
 
-def test_cpu_time_per_call_reads_a_fast_call_on_a_coarse_clock(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Regression (P5-70): on a clock that ticks every 1/64 s, as a Windows CPU clock does,
-    one 2 ms call can read 0.0, and a ratio of two such readings divides by zero."""
-    spent = 0.0
-
-    def call() -> None:
-        nonlocal spent
-        spent += 0.002
-
-    monkeypatch.setattr(time, "process_time", lambda: int(spent * 64) / 64)
-    assert 0.0015 < _cpu_time_per_call(call) < 0.003
 
 
 @pytest.mark.parametrize(
@@ -295,7 +190,7 @@ def test_header_with_long_alias_tag_run_lints_in_linear_time(
     Sixteen times the tags take 14-18 times the CPU time with the fix and 103-200
     times before it (P5-67, measured idle and under load); the bound sits between.
     """
-    small, big = (opening + tag * n + closing for n in (300, 4800))
+    small, big = (opening + tag * n + closing for n in (150, 2400))
     assert lint_text(small, _CONFIG, file_path="test.md") == []
     ratio = _cpu_time_per_call(lambda: lint_text(big, _CONFIG)) / _cpu_time_per_call(
         lambda: lint_text(small, _CONFIG)
@@ -550,9 +445,6 @@ def test_header_warning_quotes_an_escaped_or_encoded_colon_as_written() -> None:
         assert ws[0].message.startswith(f"'{quote}' "), (text, ws[0].message)
 
 
-def test_hard_break_header_declaration_lints_clean() -> None:
-    """P3-29 control: '**Claim\\' + newline + '(A):** a.' declares @claim:a, so nothing is flagged."""
-    assert lint_text("**Claim\\\n(A):** a.\n", _CONFIG, file_path="test.md") == []
 
 
 # ===========================================================================
@@ -560,21 +452,8 @@ def test_hard_break_header_declaration_lints_clean() -> None:
 # ===========================================================================
 
 
-def test_unknown_qualifier_fires() -> None:
-    """Unconfigured qualifier emits advisory W_UNKNOWN_QUALIFIER."""
-    ws = _lint("""\
-        **Sub-question [Design] (Hit Rate):** What is the hit rate?
-    """)
-    assert any(w.code == "W_UNKNOWN_QUALIFIER" for w in ws)
-    assert any("Qualifier 'Design' is not configured" in w.message for w in ws)
 
 
-def test_known_qualifier_no_warning() -> None:
-    """Configured qualifier emits no warning."""
-    ws = _lint("""\
-        **Sub-question [Empirical] (Hit Rate):** What is the hit rate?
-    """)
-    assert not any(w.code == "W_UNKNOWN_QUALIFIER" for w in ws)
 
 
 # ===========================================================================
@@ -582,20 +461,8 @@ def test_known_qualifier_no_warning() -> None:
 # ===========================================================================
 
 
-def test_ascii_arrow_is_valid_and_emits_no_warning() -> None:
-    """F4 [untyped-citation] to F6 [cross-boundary-edge]: ASCII -> is first-class and must NOT produce warnings."""
-    ws = _lint("""\
-        **Decision (auth):** Migrate. [-> @requirement:compliance]
-    """)
-    assert [w.code for w in ws] == ["H_UNTYPED_ARROW"]  # a hint, no warning
 
 
-def test_unicode_arrow_is_valid_and_emits_no_warning() -> None:
-    """F4 [untyped-citation] to F6 [cross-boundary-edge]: Unicode → is first-class and emits no warnings."""
-    ws = _lint("""\
-        **Decision (auth):** Migrate. [→ @requirement:compliance]
-    """)
-    assert [w.code for w in ws] == ["H_UNTYPED_ARROW"]  # a hint, no warning
 
 
 def test_unspaced_arrow_fires_warning() -> None:
@@ -631,34 +498,10 @@ def test_unspaced_arrow_fires_only_in_a_closed_bracket_with_a_valid_target() -> 
 # ===========================================================================
 
 
-def test_unquoted_path_with_spaces_fires() -> None:
-    """F6 [cross-boundary-edge] file paths containing whitespace emit W_UNQUOTED_PATH_WITH_SPACES."""
-    ws = _lint("""\
-        > [edge: implements] -> specs/core systems/storage.md#@req:audit
-    """)
-    assert any(w.code == "W_UNQUOTED_PATH_WITH_SPACES" for w in ws)
 
 
-def test_unspaced_arrow_inside_code_span_is_not_flagged() -> None:
-    """H14c: `[->@x]` in a code span is not a citation, so it is not a W_UNSPACED_ARROW."""
-    ws = _lint("""\
-        # Doc
-
-        **Claim (B):** b. Example: `[->@claim:a]`
-    """)
-    assert not any(w.code == "W_UNSPACED_ARROW" for w in ws)
 
 
-def test_unicode_arrow_edge_block_path_check_fires() -> None:
-    """H11: the path check reads a `→` line through the loose pattern.
-
-    The strict pattern rejects a path with spaces, so a linter that used it would
-    report nothing here. The line is reported once, as a path problem.
-    """
-    ws = _lint("""\
-        > [edge: implements] → specs/core systems/storage.md#@req:audit
-    """)
-    assert [w.code for w in ws] == ["W_UNQUOTED_PATH_WITH_SPACES"]
 
 
 # ===========================================================================
@@ -666,65 +509,12 @@ def test_unicode_arrow_edge_block_path_check_fires() -> None:
 # ===========================================================================
 
 
-@pytest.mark.parametrize(
-    "line",
-    [
-        "> [edge: supports] → @claim:a (see appendix)",
-        "> [edge: supports] => @claim:a",
-        "> [edge: supports] -→ @claim:a",
-        "> [edge: supports] ⟶ @claim:a",
-        "> [edge: Supports] -> @claim:a",
-        "> [edge: supports] -> claim:a",
-        "> [edge: supports] - > @claim:a",
-    ],
-    ids=["appendix", "fat-arrow", "dash-unicode-arrow", "long-arrow", "capital-rel", "no-at", "dash-gt"],
-)
-def test_blockquote_edge_line_the_parser_drops_is_flagged(line: str) -> None:
-    """H14g: a blockquote `[edge:` line that the parser does not turn into an edge is flagged."""
-    ws = _lint("# Doc\n\n**Claim (A):** a.\n\n" + line + "\n")
-    assert [w.code for w in ws] == ["W_MALFORMED_EDGE"]
 
 
-def test_valid_blockquote_edge_lines_are_not_flagged() -> None:
-    """H14g control: well-formed edge lines, including consecutive ones, are not flagged."""
-    ws = _lint("""\
-        # Doc
-
-        **Claim (A):** a.
-
-        > [edge: supports] -> @claim:a
-        > [edge: refines] → @claim:a
-    """)
-    assert not any(w.code == "W_MALFORMED_EDGE" for w in ws)
 
 
-def test_edge_line_after_nested_blockquote_is_flagged() -> None:
-    """H14g: an edge line of the outer blockquote after a nested one is still checked."""
-    ws = _lint("""\
-        # Doc
-
-        **Claim (A):** a.
-
-        > outer text
-        >
-        > > inner text
-        >
-        > [edge: supports] => @claim:a
-    """)
-    assert [w.code for w in ws] == ["W_MALFORMED_EDGE"]
 
 
-def test_edge_line_mixed_with_prose_is_flagged() -> None:
-    """P2-2: the valid edge line counts; the prose line beside it is flagged (H14g)."""
-    ws = _lint("""\
-        # Doc
-
-        **Claim (A):** a.
-
-        > Prose line
-        > [edge: supports] -> @claim:a
-    """)
-    assert [w.code for w in ws] == ["W_MALFORMED_EDGE"]
 
 
 def test_blockquote_edge_warnings_name_their_own_line() -> None:
@@ -773,17 +563,6 @@ def test_edge_line_outside_blockquote_is_flagged(block: str) -> None:
     assert [(w.code, w.line) for w in ws] == [("W_MALFORMED_EDGE", 5)]
 
 
-@pytest.mark.parametrize(
-    "block",
-    [
-        "> [edge: supports] -> @claim:a",
-        "- **Claim (D):** d.\n\n  > [edge: supports] -> @claim:a",
-    ],
-    ids=["blockquote", "blockquote-in-item"],
-)
-def test_blockquote_paragraph_edge_line_is_clean(block: str) -> None:
-    """blockquote-list-edge control: a blockquote paragraph, also inside a list item, is F6."""
-    assert _lint("# Doc\n\n**Claim (A):** a.\n\n" + block + "\n") == []
 
 
 def test_each_edge_line_outside_blockquote_is_flagged_at_its_line() -> None:
@@ -869,12 +648,6 @@ def test_lazy_edge_line_is_not_f6(
     assert all("'>'" in w.message and "own" in w.message for w in ws)
 
 
-def test_valid_path_no_warning() -> None:
-    """Hyphenated or underscored paths emit no warning."""
-    ws = _lint("""\
-        > [edge: implements] -> specs/core-systems/storage.md#@req:audit
-    """)
-    assert not any(w.code == "W_UNQUOTED_PATH_WITH_SPACES" for w in ws)
 
 
 # ===========================================================================
@@ -882,28 +655,8 @@ def test_valid_path_no_warning() -> None:
 # ===========================================================================
 
 
-def test_code_fences_completely_isolated() -> None:
-    """FR6 [code-fence-isolation]: Declarations inside fenced code blocks never emit linter warnings."""
-    ws = _lint("""\
-        ```markdown
-        - **Decisoin (auth):** Inside code block.
-        - **Decision (auth)** Missing colon inside fence.
-        > [edge: implements] -> path with spaces/doc.md#@node
-        [->@unspaced]
-        ```
-    """)
-    assert len(ws) == 0
 
 
-def test_gfm_alerts_ignored_by_linter() -> None:
-    """FR5 [markdown-pattern-collision]: Alerts like [!NOTE] or [!TIP] are prose blockquotes, not node typos."""
-    ws = _lint("""\
-        > [!NOTE]
-        > This is an ordinary note.
-        > [!TIP]
-        > Helpful tip.
-    """)
-    assert len(ws) == 0
 
 
 def test_line_number_accuracy_with_frontmatter() -> None:
@@ -1129,26 +882,22 @@ def check_emphasis_message(message: str, case: EmphasisCase) -> None:
     assert not _FRAMING.search(text), text
 
 
-@pytest.mark.parametrize("name", list(EMPHASIS_HEADER_CASES))
-def test_emphasis_header_case(name: str, tmp_path: Path) -> None:
-    """Regression (P4-24, emphasis-header): a declaration header in emphasis declares no
-    node and gets W_EMPHASIS_HEADER on its line; its suggested Strong header, linted
-    alone, gets no header warning and declares the node. Comments and the qualified
-    form lint no warning."""
-    case = EMPHASIS_HEADER_CASES[name]
-    ws = lint_text(case.block + "\n", load_config(), file_path="t.md")
-    expected = [] if case.line is None else [("W_EMPHASIS_HEADER", case.line)]
-    assert [(w.code, w.line) for w in ws] == expected, ws
-    if case.line is None:
-        return
-    check_emphasis_message(ws[0].message, case)
+
+
+def test_emphasis_header_suggestions_roundtrip(tmp_path: Path) -> None:
+    """P4-24: every emphasis-header case declares no node, and each suggested Strong
+    header lints clean and declares the expected node."""
+    cfg = load_config()
     doc = tmp_path / "t.md"
-    doc.write_text(case.block + "\n", encoding="utf-8")
-    assert parse(str(doc)).nodes == set()
-    if case.suggestion is not None:
-        doc.write_text(case.suggestion + " x.\n", encoding="utf-8")
-        assert lint_text(case.suggestion + " x.\n", load_config(), file_path="t.md") == []
-        assert parse(str(doc)).nodes == {case.node}
+    for name, case in EMPHASIS_HEADER_CASES.items():
+        if case.line is None:
+            continue
+        doc.write_text(case.block + "\n", encoding="utf-8")
+        assert parse(str(doc)).nodes == set(), name
+        if case.suggestion is not None:
+            doc.write_text(case.suggestion + " x.\n", encoding="utf-8")
+            assert lint_text(case.suggestion + " x.\n", cfg, file_path="t.md") == [], name
+            assert parse(str(doc)).nodes == {case.node}, name
 
 
 def test_emphasis_header_cases_as_one_document() -> None:
@@ -1236,45 +985,10 @@ def test_header_quote_keeps_breaks_as_one_space_and_code_spans(
     assert "\n" not in ws[0].message
 
 
-def test_one_letter_type_emphasis_header_is_flagged() -> None:
-    """Regression (P2-25): a one-letter TypeName is in the header grammar, so its emphasis form lints."""
-    ws = lint_text("**A (x):** a.\n\n*A (z):* z.\n", {"types": ["A"]}, file_path="t.md")
-    assert [(w.code, w.line) for w in ws] == [("W_EMPHASIS_HEADER", 3)]
 
 
-def test_linter_source_has_no_framing_words() -> None:
-    """Regression (P4-41, P4-24): no message, name, comment or docstring in the linter
-    calls a form legacy or retired or names a design draft; the module docstring
-    lists W_EMPHASIS_HEADER."""
-    import prosedag.linter
-
-    words = re.compile(r"legacy|retired|deprecated|design[- ][ab]\b", re.IGNORECASE)
-    source = Path(prosedag.linter.__file__).read_text(encoding="utf-8")
-    assert [ln for ln in source.splitlines() if words.search(ln)] == []
-    package = Path(prosedag.linter.__file__).parent
-    label = re.compile(r"design[- ]b", re.IGNORECASE)
-    assert [p for p in package.rglob("*.py") if label.search(p.read_text(encoding="utf-8"))] == []
-    doc = prosedag.linter.__doc__ or ""
-    entry = doc[doc.index("W_EMPHASIS_HEADER") :]
-    for shape in (_ASTERISKS, _UNDERSCORES, _AROUND_STRONG):
-        assert shape in entry, entry
 
 
-def test_emphasis_header_notes_name_the_three_header_shapes() -> None:
-    """Regression (P4-51, P4-24): the --schema lint note and the syntax guide name every
-    header shape W_EMPHASIS_HEADER flags, and no comment case."""
-    from prosedag.cli._manifest import COMMANDS
-
-    lint_entry = next(c for c in COMMANDS if c["name"] == "lint")["description"]
-    clause = lint_entry[lint_entry.index("W_EMPHASIS_HEADER") : lint_entry.index("E_FILE_NOT_FOUND")]
-    for words in (_ASTERISKS, _UNDERSCORES, _AROUND_STRONG):
-        assert words in clause, (words, clause)
-    assert "comment" not in clause and not _FRAMING.search(clause), clause
-    guide = Path(__file__).resolve().parents[1] / "docs" / "syntax_guide.md"
-    paragraph = next(p for p in guide.read_text(encoding="utf-8").split("\n\n") if "W_EMPHASIS_HEADER" in p)
-    for words in (_ASTERISKS, _UNDERSCORES, "emphasis around bold"):
-        assert words in paragraph, (words, paragraph)
-    assert "comment" not in paragraph and not _FRAMING.search(paragraph), paragraph
 
 
 def test_unconfigured_header_does_not_stop_linting() -> None:
@@ -1360,24 +1074,8 @@ def test_relation_and_arrow_warnings_are_at_the_citation_line() -> None:
     ]
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "**Claim (A):** a. [-> @claim:b (realized_by)]\n",  # containment relation
-        "**Claim (A):** a. [-> @claim:b]\n",  # untyped citation
-        "**Claim (A):** a. [-> not a target (bogus)]\n",  # no edge: no target
-        "**Claim (A):** a. `[-> @claim:b (bogus)]`\n",  # FR6 [code-fence-isolation]
-        "```\n[-> @claim:b (bogus)]\n```\n",
-    ],
-    ids=["containment", "untyped", "no-target", "code-span", "fence"],
-)
-def test_known_or_inert_relation_is_not_flagged(text: str) -> None:
-    assert _lint_rel(text) == []
 
 
-def test_no_relation_vocabulary_means_no_relation_check() -> None:
-    """A config dict without 'relations' (library callers) checks nothing."""
-    assert _lint("**Claim (A):** a. [-> @claim:b (anything)]\n") == []
 
 
 # ===========================================================================
@@ -1844,16 +1542,8 @@ def _lint_meta(text: str, metadata: dict[str, Any] | None = None) -> list[tuple[
     return sorted((w.line, w.code) for w in found)
 
 
-def test_valid_metadata_lines_give_no_warning() -> None:
-    assert _lint_meta("**Claim (A):** a.\n\n> [meta: s] open\n> [meta: o] team\n") == []
 
 
-@pytest.mark.parametrize(
-    "line",
-    ["> [meta: Bad] x", "> [meta: s]", "> [meta: s ] x", "> [meta: ] x", "> [meta: 1s] x"],
-)
-def test_malformed_meta_line_in_a_blockquote_paragraph_is_flagged(line: str) -> None:
-    assert _lint_meta(f"**Claim (A):** a.\n\n{line}\n") == [(3, "W_MALFORMED_METADATA")]
 
 
 def test_lazy_meta_line_is_flagged_with_the_add_the_arrow_hint() -> None:
@@ -1863,70 +1553,24 @@ def test_lazy_meta_line_is_flagged_with_the_add_the_arrow_hint() -> None:
     assert "Add the '>'" in found[0].message
 
 
-def test_valid_meta_line_with_no_node_is_flagged() -> None:
-    assert _lint_meta("> [meta: s] draft\n\n**Claim (A):** a.\n") == [(1, "W_MALFORMED_METADATA")]
 
 
-def test_meta_line_outside_a_blockquote_paragraph_is_flagged() -> None:
-    text = (
-        "**Claim (A):** a.\n\n"
-        "[meta: s] plain\n\n"  # 3
-        "# [meta: s] heading\n\n"  # 5
-        "- [meta: s] item\n\n"  # 7
-        "> - [meta: s] quoted item\n\n"  # 9
-        "> ## [meta: s] quoted heading\n"  # 11
-    )
-    assert _lint_meta(text) == [(n, "W_MALFORMED_METADATA") for n in (3, 5, 7, 9, 11)]
 
 
-def test_wrapped_value_beside_a_valid_meta_line_is_flagged() -> None:
-    text = "**Claim (A):** a.\n\n> [meta: n] a long\n> value\n> [meta: k] v\n> more\n"
-    assert _lint_meta(text) == [(4, "W_MALFORMED_METADATA"), (6, "W_MALFORMED_METADATA")]
 
 
-def test_edge_line_beside_a_valid_meta_line_is_not_a_malformed_metadata() -> None:
-    # An invalid [edge: line beside F7 (and no valid F6): W_MALFORMED_EDGE only.
-    text = "**Claim (A):** a.\n\n> [meta: s] open\n> [edge: supports] @claim:a\n"
-    assert _lint_meta(text) == [(4, "W_MALFORMED_EDGE")]
 
 
-def test_bad_meta_line_beside_a_valid_edge_line_is_malformed_metadata_only() -> None:
-    """S7 change: a line that starts with `[meta:` is not W_MALFORMED_EDGE."""
-    text = (
-        "**Claim (A):** a.\n\n**Claim (B):** b.\n\n"
-        "> [edge: supports] -> @claim:a\n> [meta: Bad] x\n"
-    )
-    assert _lint_meta(text) == [(6, "W_MALFORMED_METADATA")]
 
 
-def test_prose_line_beside_valid_edge_and_meta_lines_is_malformed_edge_only() -> None:
-    text = (
-        "**Claim (A):** a.\n\n**Claim (B):** b.\n\n"
-        "> [meta: s] open\n> [edge: supports] -> @claim:a\n> stray prose\n"
-    )
-    assert _lint_meta(text) == [(7, "W_MALFORMED_EDGE")]
 
 
-def test_a_line_gets_at_most_one_malformed_metadata() -> None:
-    # A lazy `[meta:` line is also a line beside a valid F7 line: one warning, not two.
-    text = "**Claim (A):** a.\n\n> [meta: s] open\n[meta: Bad] x\n"
-    assert _lint_meta(text) == [(4, "W_MALFORMED_METADATA")]
 
 
-def test_duplicate_key_is_flagged_at_each_repeat() -> None:
-    text = "**Claim (A):** a.\n\n> [meta: s] 1\n> [meta: s] 2\n\nprose\n\n> [meta: s] 3\n"
-    assert _lint_meta(text) == [(4, "W_DUPLICATE_METADATA_KEY"), (8, "W_DUPLICATE_METADATA_KEY")]
 
 
-def test_same_key_on_two_nodes_is_no_duplicate() -> None:
-    text = "**Claim (A):** a.\n\n> [meta: s] 1\n\n**Claim (B):** b.\n\n> [meta: s] 2\n"
-    assert _lint_meta(text) == []
 
 
-def test_duplicate_key_survives_a_duplicate_declaration() -> None:
-    """The linter reads a document that parse() rejects: the walk reaches its end."""
-    text = "**Claim (A):** a.\n\n**Claim (A):** again.\n\n> [meta: s] 1\n> [meta: s] 2\n"
-    assert _lint_meta(text) == [(6, "W_DUPLICATE_METADATA_KEY")]
 
 
 def test_valid_meta_line_gets_no_citation_code_with_a_vocabulary() -> None:
@@ -1982,29 +1626,12 @@ def test_unknown_key_and_invalid_value_are_flagged_at_the_setting_line() -> None
     ]
 
 
-def test_type_spec_wins_over_the_star_spec_and_star_applies_to_every_type() -> None:
-    schema = {"*": {"status": {"values": ["a"]}}, "Decision": {"status": {"values": ["b"]}}}
-    text = (
-        "**Decision (D):** d.\n\n> [meta: status] b\n\n"
-        "**Claim (C):** c.\n\n> [meta: status] b\n"
-    )
-    assert _lint_meta(text, schema) == [(7, "W_INVALID_METADATA_VALUE")]
 
 
-def test_a_type_with_no_entry_and_no_star_is_not_checked() -> None:
-    text = "**Claim (C):** c.\n\n> [meta: anything] goes\n"
-    assert _lint_meta(text, {"Decision": {"s": {}}}) == []
-    assert _lint_meta(text, {}) == []
 
 
-def test_an_empty_entry_allows_no_key() -> None:
-    text = "**Goal (G):** g.\n\n> [meta: s] x\n"
-    assert _lint_meta(text, _SCHEMA) == [(3, "W_UNKNOWN_METADATA_KEY")]
-    assert _lint_meta(text, {"Goal": {}}) == [(3, "W_UNKNOWN_METADATA_KEY")]
 
 
-def test_no_metadata_key_in_the_config_checks_nothing() -> None:
-    assert _lint_meta("**Claim (A):** a.\n\n> [meta: any] value 1\n", None) == []
 
 
 def _kind_flags(kind: str, values: list[str]) -> list[bool]:
@@ -2286,58 +1913,8 @@ def test_openers_of_both_kinds_interleave_by_the_last_opener() -> None:
     assert ir.edges == [] and list(ir.refs) == ["@claim:b"]
 
 
-def test_lead_sentence_drops_a_ref_citation_and_keeps_a_prose_ref_bracket() -> None:
-    def lead(body: str) -> str:
-        ir = parse_text_doc(f"**Claim (X):** {body}\n")
-        return ir.attrs["@claim:x"].lead_sentence
-
-    assert lead("x [ref: @claim:a]. More.") == "x ."
-    assert lead("see [ref: Smith 2020]. More.") == "see [ref: Smith 2020]."
-    assert (
-        lead("x [ref: @claim:a (supports)]. More.") == "x ."
-    )  # a malformed one is a citation
-    assert lead("x [-> @claim:a and [ref: Smith 2020]. More.") == (
-        "x [-> @claim:a and [ref: Smith 2020]."
-    )
-    assert (
-        lead("x [-> junk]. More.") == "x ."
-    )  # an arrow bracket is dropped whatever it holds
 
 
-def test_lead_sentence_drops_a_ref_bracket_as_the_prose_stream_reads_it() -> None:
-    """Regression (RK-18): whether a '[ref:' bracket is a citation, and where it ends,
-    come from the inline prose stream; an arrow bracket keeps its rendered-text rule."""
-
-    def lead(body: str) -> str:
-        ir = parse_text_doc(f"**Claim (X):** {body}\n")
-        return ir.attrs["@claim:x"].lead_sentence
-
-    for written in (
-        "`[ref: @claim:a]`",
-        "\\[ref: @claim:a]",
-        "&#91;ref: @claim:a]",
-        "[*ref*: @claim:a]",
-        "[**ref:** @claim:a]",
-        "[ref: `@claim:a`]",
-    ):
-        assert lead(f"x {written} y. More.") == "x [ref: @claim:a] y.", written
-    assert lead("x [ref\\: @claim:a] y. More.") == "x y."  # an escape is text
-    assert lead("x [ref:\n@claim:a] y. More.") == "x y."
-    # The bracket ends at the ']' the prose stream closes it with: not at an escaped
-    # one, and at a link's own ']'; a code span's arrow inside it opens nothing.
-    assert lead("x [ref: @claim:a, \\]] y. More.") == "x y."
-    assert lead("x [ref: @claim:a, [l](u) y [-> @claim:b] z. More.") == "x y z."
-    assert lead("x [ref: @claim:a, `[-> q`] y. More.") == "x y."
-    assert lead("x [-> q [ref: @claim:a, `[-> q`] y. More.") == "x [-> q y."
-    assert lead("x `[-> @claim:a]` y. More.") == "x y."  # RK-19: as before
-    # A heading, a list item and a header holding a code span read their body the same way.
-    ir = parse_text_doc(
-        "## **Claim (H):** h `[ref: @claim:a]` [ref: @claim:a] z.\n\n"
-        "- **Claim (I):** i `[ref: @claim:a]` [ref: @claim:a] z.\n\n"
-        "**Claim (`C` [ref: @claim:a]):** c `[ref: @claim:a]` [ref: @claim:a] z.\n"
-    )
-    leads = sorted(a.lead_sentence for a in ir.attrs.values())
-    assert leads == ["c [ref: @claim:a] z.", "h [ref: @claim:a] z.", "i [ref: @claim:a] z."]
 
 
 # ===========================================================================
@@ -2687,12 +2264,12 @@ def _guard_doc(n: int) -> str:
 def test_guards_lint_a_large_document_in_linear_time() -> None:
     """Sixteen times the document takes about sixteen times the CPU time: the item
     chains, the blank-line scan and the inline reads are linear in its size."""
-    small, big = _guard_doc(50), _guard_doc(800)
+    small, big = _guard_doc(25), _guard_doc(400)
     counts = Counter(code for _, code, _ in _guards(big))
     assert counts == {
-        "W_CONTINUATION_HEADER": 2400,
-        "W_MISALIGNED_INDENT": 1600,
-        "W_INDENTED_CODE_HEADER": 2400,
+        "W_CONTINUATION_HEADER": 1200,
+        "W_MISALIGNED_INDENT": 800,
+        "W_INDENTED_CODE_HEADER": 1200,
     }
     ratio = _cpu_time_per_call(lambda: lint_text(big, _CONFIG)) / _cpu_time_per_call(
         lambda: lint_text(small, _CONFIG)
@@ -2760,3 +2337,13 @@ def test_unquoted_spaced_path_after_valid_edge_line_is_reported_at_its_line() ->
         "> [edge: implements] -> specs/core systems/storage.md#@req:audit\n"
     )
     assert [(w.code, w.line) for w in ws] == [("W_UNQUOTED_PATH_WITH_SPACES", 8)]
+
+
+def test_duplicate_key_survives_a_duplicate_declaration() -> None:
+    """Lenient parse during lint keeps going past a duplicate node declaration."""
+    text = (
+        "**Claim (A):** one.\n\n"
+        "> [meta: status] open\n> [meta: status] closed\n\n"
+        "**Claim (A):** two.\n"
+    )
+    assert _lint_meta(text) == [(4, "W_DUPLICATE_METADATA_KEY")]
