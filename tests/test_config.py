@@ -291,10 +291,6 @@ def test_config_error_comes_before_a_missing_path(
 _BAD_SHAPE_CONFIGS = {
     "not-object": ("[]", "top level must be an object, not list"),
     "wrong-type": ('{"types": "Claim"}', "'types' must be a list of strings"),
-    "legacy-key": (
-        '{"node_types": ["Claim"]}',  # retired-term-ok: rejected legacy key
-        "legacy key 'node_types' is not supported; use 'types'",  # retired-term-ok: message
-    ),
 }
 
 
@@ -304,7 +300,7 @@ _BAD_SHAPE_CONFIGS = {
 def test_config_with_bad_shape_exits_1(
     name: str, layout: str, command: list[str], tmp_path: Path
 ) -> None:
-    """config-json-shape, legacy-config-keys: a ConfigError naming the file, both runners."""
+    """config-json-shape: a ConfigError naming the file, both runners."""
     text, message = _BAD_SHAPE_CONFIGS[name]
     config = tmp_path / "bad.json"
     config.write_text(text, encoding="utf-8")

@@ -432,7 +432,7 @@ def test_dict_config_merges_qualifiers_like_a_file(tmp_path: Path) -> None:
         assert type_name in from_dict
 
 
-@pytest.mark.parametrize("text", ['{"qualifiers": ', '{"edges": 5}'])
+@pytest.mark.parametrize("text", ['{"qualifiers": ', '{"types": 5}'])
 def test_explicit_invalid_config_raises(tmp_path: Path, text: str) -> None:
     """Regression (H8): bad JSON or bad shape is an error, not a warning."""
     config = tmp_path / "bad.json"
@@ -454,13 +454,6 @@ _BAD_SHAPES = {
         "'containment_defaults' must be a list of objects",
     ),
     "schema": ('{"$schema": 1}', "'$schema' must be a string"),
-}
-_LEGACY_KEYS = {
-    "node_types": "use 'types'",  # retired-term-ok: rejected legacy key
-    "qualified_node_types": "use 'types'",  # retired-term-ok: rejected legacy key
-    "edges": "use 'containment_defaults'",
-    "identity": "remove it",
-    "default_citation_relation": "remove it",
 }
 
 
@@ -495,21 +488,8 @@ def test_config_with_wrong_shape_raises(tmp_path: Path, name: str) -> None:
         assert str(exc.value).startswith(f"invalid config: {message}")
 
 
-@pytest.mark.parametrize("key", list(_LEGACY_KEYS))
-def test_config_with_legacy_key_raises(tmp_path: Path, key: str) -> None:
-    """P2-23 (legacy-config-keys): a legacy key is an error naming its replacement."""
-    config = tmp_path / "legacy.json"
-    config.write_text(json.dumps({key: ["Claim"]}), encoding="utf-8")
-    expected = f"invalid config file '{config}': legacy key '{key}' is not supported; "
-    with pytest.raises(ConfigError) as exc:
-        load_config(str(config))
-    assert str(exc.value) == expected + _LEGACY_KEYS[key]
-    with pytest.raises(ConfigError, match=f"legacy key '{key}'"):
-        load_config({key: ["Claim"]})
-
-
 def test_unknown_config_keys_are_ignored() -> None:
-    """Only the S11 keys and the legacy keys are checked; other keys pass through."""
+    """S14 [immutable-syntax]: only the S11 keys are checked; other keys pass through."""
     assert load_config({"x-note": 1})["x-note"] == 1
 
 
@@ -518,11 +498,11 @@ def test_discovered_config_with_bad_shape_warns_and_falls_back(
 ) -> None:
     """config-json-shape: discovery validates too, and keeps warning and falling back."""
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "graph_config.json").write_text('{"edges": {}}', encoding="utf-8")
+    (tmp_path / "graph_config.json").write_text('{"types": 5}', encoding="utf-8")
     cfg = load_config()
     err = capsys.readouterr().err
     assert err.startswith("Warning: graph_config.json: ")
-    assert "legacy key 'edges'" in err
+    assert "'types' must be a list of strings" in err
     packaged = Path(markdown_parser.__file__).parent / "graph_config.json"
     assert cfg == load_config(str(packaged))
 
@@ -1369,7 +1349,7 @@ def _parse_text(tmp_path: Path, text: str) -> GraphIR:
 def test_in_file_alias_equal_to_canonical_id_raises(
     tmp_path: Path, alias_first: bool
 ) -> None:
-    """Regression (H9b): in-file, in either order, naming both nodes."""
+    """Regression (alias-canonical-collision): in-file, in either order, naming both nodes."""
     a = "**Claim (A):** a."
     c = "**Claim (C) [@claim:a]:** c."
     doc = tmp_path / "t.md"
@@ -1385,7 +1365,7 @@ def test_in_file_alias_equal_to_canonical_id_raises(
 
 
 def test_cross_file_alias_equal_to_canonical_id_raises(tmp_path: Path) -> None:
-    """Regression (H9b): merge() and the workspace resolver both reject it."""
+    """Regression (alias-canonical-collision): merge() and the workspace resolver both reject it."""
     a = tmp_path / "a.md"
     b = tmp_path / "b.md"
     a.write_text("# A\n\n## **Claim (Old name):** old.\n", encoding="utf-8")
@@ -1405,8 +1385,8 @@ def test_cross_file_alias_equal_to_canonical_id_raises(tmp_path: Path) -> None:
         build_resolver(ir)
 
 
-def test_legacy_alias_in_canonical_form_resolves(tmp_path: Path) -> None:
-    """H9b: a canonical-form alias that no node owns resolves to its declarer."""
+def test_canonical_form_alias_resolves(tmp_path: Path) -> None:
+    """alias-canonical-collision: a canonical-form alias that no node owns resolves to its declarer."""
     doc = tmp_path / "t.md"
     doc.write_text(
         "# Doc\n\n**Sub-question (Q) [@oq:legacy-truncated-slug]:** q.\n\n"

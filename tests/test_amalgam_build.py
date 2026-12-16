@@ -37,7 +37,7 @@ def test_amalgam_not_stale() -> None:
     )
 
 
-@pytest.mark.parametrize("bad_config", ['{"edges": 5}', "{not json"])
+@pytest.mark.parametrize("bad_config", ['{"types": 5}', "{not json"])
 def test_amalgam_build_rejects_invalid_packaged_config(
     bad_config: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
