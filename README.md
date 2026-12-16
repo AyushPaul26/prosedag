@@ -1,6 +1,6 @@
 # proseDAG
 
-Turns structured markdown documents into a directed acyclic graph (DAG) and runs graph analysis against the argument structure: cycles, orphans, longest reasoning chain, ancestor/descendant blast radius, typed edge list, and citation index.
+Turns structured markdown documents into a directed acyclic graph (DAG) and runs graph analysis against their dependency structure: cycles, orphans, longest chain, ancestor/descendant blast radius, typed edge list, and citation index.
 
 ## Syntax at a glance
 
