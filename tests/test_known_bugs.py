@@ -12,5 +12,5 @@ local_docs/conformance/triage.md.
 
 Currently empty: the conformance test T-15 was removed when its bug was
 fixed; its regression test is test_typed_miss_is_one_finding_in_a_workspace
-in tests/test_integration.py.
+in tests/test_cli_contract.py.
 """

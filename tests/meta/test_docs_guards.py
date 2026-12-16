@@ -921,7 +921,7 @@ def test_canary_missing_form_fires() -> None:
 
 def test_canary_missing_path_fires() -> None:
     doc = (
-        "See `prosedag/ir.py`, `tests/graph/*.md`, `tests/test_integration.py::test_x`,\n"
+        "See `prosedag/ir.py`, `tests/graph/*.md`, `tests/test_cli_contract.py::test_x`,\n"
         '`"samples/workspace/auth_service.md"` and `"samples/workspace/auth.md"`, `tests/no_*.py`.\n'
         "```\nprosedag/in_a_fence.py\n```\n"
     )

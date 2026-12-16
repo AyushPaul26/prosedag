@@ -66,4 +66,4 @@ All keys are optional. The runner skips any key not present but `dangling_edges`
 | `06_unknown_callout_type` | `[!Widget]` not in config produces no node |
 | `07_special_chars_citation` | `[→ @sec-5.1-beta]` (an untyped arrow, the older form of `[ref: @sec-5.1-beta]`; the fixture keeps it) goes to `ir.refs`, not `ir.nodes` |
 
-Two items with the same slug are an error, not a resilience case: `tests/fixtures/duplicate_slug_ids.md` is used by `test_in_file_duplicate_id_raises` (`tests/test_parser_contract.py`) and `test_duplicate_node_id_exits_1` (`tests/test_integration.py`), which expect `E_DUPLICATE_NODE_ID`.
+Two items with the same slug are an error, not a resilience case: `tests/fixtures/duplicate_slug_ids.md` is used by `test_in_file_duplicate_id_raises` (`tests/test_parser_contract.py`) and `test_duplicate_node_id_exits_1` (`tests/test_cli_contract.py`), which expect `E_DUPLICATE_NODE_ID`.
