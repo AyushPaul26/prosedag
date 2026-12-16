@@ -2750,3 +2750,13 @@ def test_empty_inline_tokens_produce_no_warnings() -> None:
     """Empty/whitespace-only inline tokens (e.g. empty heading or blank list item)
     skip header-warning inspection cleanly without crashing or emitting warnings."""
     assert lint_text("# \n\n- \n", _CONFIG, file_path="test.md") == []
+
+
+def test_unquoted_spaced_path_after_valid_edge_line_is_reported_at_its_line() -> None:
+    """Regression (P3-33): W_UNQUOTED_PATH_WITH_SPACES names its own line."""
+    ws = _lint(
+        "# Doc\n\n**Claim (A):** a.\n\n**Claim (B):** b.\n\n"
+        "> [edge: supports] -> @claim:a\n"
+        "> [edge: implements] -> specs/core systems/storage.md#@req:audit\n"
+    )
+    assert [(w.code, w.line) for w in ws] == [("W_UNQUOTED_PATH_WITH_SPACES", 8)]

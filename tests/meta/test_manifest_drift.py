@@ -15,7 +15,7 @@ import argparse
 import copy
 from typing import Any
 
-from prosedag.cli._manifest import COMMANDS, GLOBAL_FLAGS
+from prosedag.cli._manifest import COMMANDS, GLOBAL_FLAGS, NOTES
 from prosedag.cli.query import _GRAPH_COMMANDS, _build_parser
 
 # Handled in query._main() before argparse runs.
@@ -215,3 +215,56 @@ def test_lint_note_names_the_alias_tag_shapes_after_the_topic() -> None:
     note = next(c for c in COMMANDS if c["name"] == "lint")["description"]
     for shape in ("'[@REQ#3]'", "'[@a[b]]'", "'(A)[@a]'", "'[@a] x'"):
         assert shape in note, shape
+
+
+def test_manifest_lint_and_export_wording() -> None:
+    """Folded static --schema wording checks (P4-53, P7-15, P8-3, P8-19, P8-27, P9-3)."""
+    import json
+
+    assert "Design-B" not in json.dumps({"commands": COMMANDS, "notes": NOTES})
+    lint = next(c for c in COMMANDS if c["name"] == "lint")["description"]
+    clause = lint[lint.index("W_MALFORMED_EDGE") : lint.index("W_UNKNOWN_QUALIFIER")]
+    assert "heading" in clause and "list item inside a blockquote" in clause
+    assert clause.startswith(
+        "W_MALFORMED_EDGE (a line that gives no F6 [cross-boundary-edge] edge, "
+        "a citation on it still gives its edge: in a paragraph whose"
+    )
+    for words in ("parser ignores", "is ignored", "gives no edge"):
+        assert words not in clause, words
+
+    kept = "E_FILE_NOT_FOUND (input file missing; always exit 1)"
+    exit_words = lint[lint.index(kept) + len(kept) :]
+    assert exit_words == (
+        ". Exit 1 on an error: E_FILE_NOT_FOUND, or an 'Error:' line (among others a "
+        "path or directory that cannot be read, a found path that is not a regular "
+        "file, a file that is not UTF-8 text, a missing or invalid --config, a "
+        "--parser other than the default); with no error, exit 0, or 1 with "
+        "--strict-lint when any warning is reported."
+    )
+
+    export = next(c for c in COMMANDS if c["name"] == "export")["description"]
+    assert export.endswith(
+        "Exit 1 on an unknown format, a formatter that cannot be loaded, a third-party "
+        "formatter that raises an exception, or a mermaid label or relation whose "
+        "str() raises."
+    )
+
+    note = next(n for n in NOTES if n.startswith("Exit codes:"))
+    errors = note.split("or an error (", 1)[1].split(")", 1)[0]
+    for item in (
+        "missing input path",
+        "cannot be read",
+        "a found path that is not a regular file",
+        "a file that is not UTF-8 text",
+        "missing or invalid --config",
+        "parser import failure",
+        "lint with a --parser other than the default",
+        "unknown or unloadable export format",
+        "a third-party formatter that raises",
+        "a mermaid label or relation that cannot be written",
+        "node not found",
+    ):
+        assert item in errors, item
+    assert note.endswith(
+        "2 = usage error (argparse: no command, unknown argument, missing node ID)."
+    )

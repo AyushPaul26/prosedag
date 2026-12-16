@@ -407,3 +407,54 @@ def test_json_export_writes_metadata_and_an_attr_without_it_exports_empty() -> N
     assert list(attrs["@claim:a"]["metadata"]) == ["a", "b"]
     assert attrs["@claim:t"]["metadata"] == {}
     assert attrs["@claim:g"]["metadata"] == {}
+
+
+def test_validate_workspace_does_not_modify_ir() -> None:
+    """H12a: validate_workspace is repeatable and leaves the input GraphIR unchanged."""
+    from prosedag.engine import build
+    from prosedag.ir import GraphIR, NodeAttr, bind_targets, validate_workspace
+
+    ir = GraphIR(
+        nodes={"@claim:a", "@claim:b"},
+        edges=[("@claim:a", "wrong.md#@BETA", "depends_on")],
+        attrs={
+            "@claim:a": NodeAttr(type="Claim", topic="A", source_file="a.md", aliases=["@ALPHA"]),
+            "@claim:b": NodeAttr(type="Claim", topic="B", source_file="b.md", aliases=["@BETA"]),
+        },
+        refs={"wrong.md#@BETA": [(1, "@claim:a")]},
+    )
+    edges, refs = list(ir.edges), dict(ir.refs)
+    first = validate_workspace(ir)
+    assert (ir.edges, ir.refs) == (edges, refs)
+    assert validate_workspace(ir) == first
+    assert first.provenance_mismatches
+    bound = bind_targets(ir)
+    assert set(build(ir).edges) == set(build(bound).edges)
+
+
+def test_bind_targets_is_idempotent() -> None:
+    """Regression (P3-19): binding bind_targets() output again changes nothing."""
+    from prosedag.engine import build
+    from prosedag.ir import GraphIR, NodeAttr, bind_targets
+
+    ir = GraphIR(
+        nodes={"@claim:a", "@claim:x"},
+        edges=[
+            ("@claim:a", "f.md#g.md#x", "r"),
+            ("@claim:a", "f.md#g.md#@claim:x", "r"),
+            ("@claim:a", "m.md#@claim:z", "r"),
+            ("a#b#c.md:root", "@claim:a", "r"),
+        ],
+        attrs={"@claim:a": NodeAttr(source_file="a.md"), "@claim:x": NodeAttr(source_file="x.md")},
+        refs={"f.md#g.md#x": [(3, "@claim:a")]},
+        cross_edges=[("@claim:a", "f.md#g.md#x", "r")],
+    )
+    once = bind_targets(ir)
+    twice = bind_targets(once)
+    assert (twice.nodes, twice.edges, twice.refs, twice.cross_edges) == (
+        once.nodes,
+        once.edges,
+        once.refs,
+        once.cross_edges,
+    )
+    assert build(once).edges == build(ir).edges == once.edges

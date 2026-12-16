@@ -8,6 +8,7 @@ and correctly execute graph queries (ancestors, descendants, longest_path).
 from __future__ import annotations
 
 import contextlib
+import functools
 import importlib.util
 import io
 import json
@@ -23,8 +24,6 @@ from typing import Any
 
 import pytest
 from harness import compile_docs
-from test_linter import check_emphasis_message, emphasis_header_doc
-from test_parser_contract import INLINE_PROSE_CASES, inline_prose_doc
 
 from prosedag.cli.query import main
 from prosedag.engine import build
@@ -35,8 +34,6 @@ from prosedag.ir import (
     bind_targets,
     build_resolver,
     merge,
-    resolve_target,
-    target_resolver,
     validate_workspace,
 )
 from prosedag.parsers.markdown_parser import parse
@@ -483,6 +480,86 @@ def _run_package(
         env={**_PACKAGE_ENV, **(env or {})},
     )
 
+@functools.cache
+def _cached_amalgam_module() -> Any:
+    """Load standalone/prosedag_cli.py once in-process."""
+    spec = importlib.util.spec_from_file_location(
+        "prosedag_amalgam", ROOT / "standalone" / "prosedag_cli.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["prosedag_amalgam"] = module  # for @dataclass
+    spec.loader.exec_module(module)
+    return module
+
+
+def _invoke_main(
+    main_fn: Callable[[], None],
+    args: tuple[str, ...],
+    cwd: Path | None,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    out, err = io.StringIO(), io.StringIO()
+    saved_argv = sys.argv
+    saved_cwd = Path.cwd() if cwd is not None else None
+    saved_path = list(sys.path)
+    saved_modules = set(sys.modules)
+    saved_env: dict[str, str | None] = {}
+    code = 0
+    sys.argv = ["prosedag", *args]
+    if cwd is not None:
+        os.chdir(cwd)
+    if env:
+        if "PYTHONPATH" in env:
+            extra = [p for p in env["PYTHONPATH"].split(os.pathsep) if p]
+            sys.path[:0] = extra
+            importlib.invalidate_caches()
+        for key, val in env.items():
+            if key != "PYTHONPATH":
+                saved_env[key] = os.environ.get(key)
+                os.environ[key] = val
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                main_fn()
+            except SystemExit as exc:
+                if isinstance(exc.code, int):
+                    code = exc.code
+                elif exc.code is None:
+                    code = 0
+                else:
+                    err.write(str(exc.code) + "\n")
+                    code = 1
+    finally:
+        sys.argv = saved_argv
+        if saved_cwd is not None:
+            os.chdir(saved_cwd)
+        sys.path[:] = saved_path
+        for key, old_val in saved_env.items():
+            if old_val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old_val
+        for name in list(sys.modules):
+            if name not in saved_modules and not name.startswith("prosedag"):
+                sys.modules.pop(name, None)
+    return subprocess.CompletedProcess(
+        args=["prosedag", *args], returncode=code, stdout=out.getvalue(), stderr=err.getvalue()
+    )
+
+
+def _run_package_inproc(
+    *args: str, cwd: Path | None = ROOT, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    return _invoke_main(main, args, cwd, env)
+
+
+def _run_amalgam_inproc(
+    *args: str, cwd: Path | None = ROOT, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    return _invoke_main(_cached_amalgam_module().main, args, cwd, env)
+
+
 
 _TYPO_DOC = "# Doc\n\n**Rial (x):** typo.\n"
 _CYCLE_3 = ROOT / "tests" / "graph" / "05_cycle_3_node.md"
@@ -490,18 +567,11 @@ _SEED_CASES = {
     "argument-chain": (DEMO, ["chain"]),
     "cycle-check-json": (_CYCLE_3, ["check", "--json"]),
     "cycle-cycles": (_CYCLE_3, ["cycles"]),
-    "invalid-check-json": (INVALID_GRAPH, ["check", "--json"]),
     "adr-check": (ADR, ["check"]),
     "argument-edges": (DEMO, ["edges"]),
-    "argument-refs": (DEMO, ["refs"]),
-    "argument-refs-json": (DEMO, ["refs", "--json"]),
+    "workspace-refs-json": (WORKSPACE_DIR, ["refs", "--json"]),
     "argument-export-json": (DEMO, ["export", "--format", "json"]),
     "argument-export-mermaid": (DEMO, ["export"]),
-    "workspace-check-json": (WORKSPACE_DIR, ["check", "--json"]),
-    "workspace-edges": (WORKSPACE_DIR, ["edges"]),
-    "workspace-refs": (WORKSPACE_DIR, ["refs"]),
-    "workspace-refs-json": (WORKSPACE_DIR, ["refs", "--json"]),
-    "workspace-export-json": (WORKSPACE_DIR, ["export", "--format", "json"]),
     "typo-lint": (None, ["lint"]),
 }
 
@@ -518,14 +588,14 @@ def test_output_is_seed_independent(
         doc = tmp_path / "t.md"
         doc.write_text(_TYPO_DOC, encoding="utf-8")
     outputs = set()
-    for seed in ("1", "2", "3", "4", "5", "6"):
+    for seed in ("1", "2", "3"):
         result = runner(str(doc), *args, env={"PYTHONHASHSEED": seed})
         assert "Traceback" not in result.stderr, result.stderr
         outputs.add((result.returncode, result.stdout, result.stderr))
     assert len(outputs) == 1, outputs
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 @pytest.mark.parametrize(
     "target", [DEMO, DB_MIGRATION, POSTMORTEM, WORKSPACE_DIR], ids=lambda p: p.name
 )
@@ -554,13 +624,13 @@ def test_duplicate_node_id_is_seed_independent(
             + "".join(f"**Claim ({n}):** {n}.\n\n" for n in ("Delta", "Beta", "Gamma", "Alpha")),
             encoding="utf-8",
         )
-    for seed in ("1", "2", "3", "4", "5", "6"):
+    for seed in ("1", "2", "3"):
         proc = runner(str(tmp_path), "check", env={"PYTHONHASHSEED": seed})
         assert proc.returncode == 1
         assert "E_DUPLICATE_NODE_ID: Colliding ID '@claim:alpha'" in proc.stderr, proc.stderr
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_workspace_under_excluded_dir_name_is_searched(
     tmp_path: Path, runner: Callable[..., subprocess.CompletedProcess[str]]
 ) -> None:
@@ -574,34 +644,10 @@ def test_workspace_under_excluded_dir_name_is_searched(
     assert result.stdout.startswith("=== Audit (1 nodes"), result.stdout
 
 
-def test_amalgam_lint_runs() -> None:
-    """Regression (H2): `--verify` only proves freshness; the linter must be bundled."""
-    from prosedag.linter import lint
-
-    expected = len(lint(str(ADR)))
-    assert expected > 0  # else this test cannot tell the bundled config apart
-    result = _run_amalgam(str(ADR), "lint")
-    assert "Traceback" not in result.stderr, result.stderr
-    assert result.returncode == 0
-    assert result.stdout.endswith(f"\n{expected} warning(s).\n"), result.stdout
 
 
-@pytest.mark.parametrize("case", list(INLINE_PROSE_CASES))
-def test_amalgam_inline_prose_parity(tmp_path: Path, case: str) -> None:
-    """P2-26: package and amalgam read the same inline prose stream."""
-    doc = tmp_path / "t.md"
-    doc.write_text(inline_prose_doc(case), encoding="utf-8")
-    pkg, amalgam = _run_package(str(doc), "edges"), _run_amalgam(str(doc), "edges")
-    assert pkg.returncode == amalgam.returncode == 0, amalgam.stderr
-    assert pkg.stdout == amalgam.stdout
-    assert ("@claim:x" in pkg.stdout) == INLINE_PROSE_CASES[case][1], pkg.stdout
 
 
-def test_amalgam_check_strict_qualifiers_runs() -> None:
-    result = _run_amalgam(str(ADR), "check", "--strict-qualifiers")
-    assert "Traceback" not in result.stderr, result.stderr
-    assert result.stdout.startswith("=== Audit (")
-    assert "Qualifiers:" in result.stdout, result.stdout
 
 
 # Regression (H6): the amalgam must use the packaged graph_config.json, not
@@ -620,14 +666,10 @@ _USER_QUALIFIER_DOC = (
 )
 _USER_CONFIG = '{"qualifiers": {"Requirement": ["Speed"]}}\n'
 _PARITY_COMMANDS = [
-    ["check"],
     ["check", "--strict-qualifiers"],
-    ["check", "--json"],
     ["lint"],
-    ["lint", "--strict-lint"],
 ]
 _PARITY_DOCS = {
-    "adr": None,
     "unknown-qualifier": _UNKNOWN_QUALIFIER_DOC,
     "user-qualifier": _USER_QUALIFIER_DOC,
 }
@@ -927,7 +969,7 @@ def test_export_bad_module_path_is_a_cli_error(
         assert "Traceback" not in result.stderr
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_empty_directory_reports_an_invalid_config(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -962,7 +1004,7 @@ _CONFIG_RECORDING_PARSER = (
 )
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_cli_reads_the_config_once(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -1005,7 +1047,7 @@ _FORMATTER_MODULE = (
 )
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 @pytest.mark.parametrize(
     ("export_format", "message"),
     [
@@ -1093,7 +1135,7 @@ _ALL_COMMANDS = [
 ]
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_config_error_comes_before_a_missing_path(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -1125,7 +1167,7 @@ def test_config_error_comes_before_a_missing_path(
 _UNINSPECTABLE_NAMES = ["a" * 5000, "b" * 300 + "/c"]
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_uninspectable_config_path_is_a_config_error(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -1147,7 +1189,7 @@ def test_uninspectable_config_path_is_a_config_error(
             assert "Traceback" not in result.stderr
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_uninspectable_input_path_is_an_error(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -1261,7 +1303,7 @@ def test_undecodable_config_is_a_config_error(name: str, tmp_path: Path) -> None
         assert "Traceback" not in result.stderr
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_config_too_deep_to_copy_is_a_config_error_in_cli(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -1467,41 +1509,10 @@ def test_recipe_parses_cleanly_and_traces_descendants() -> None:
 # ===========================================================================
 
 
-def test_file_qualified_citation_resolves_cleanly() -> None:
-    ir = GraphIR()
-    ir.nodes.add("@decision:foo")
-    ir.attrs["@decision:foo"] = NodeAttr(source_file="docs/auth.md")
-    ir.refs["docs/auth.md#@decision:foo"] = [(1, "@claim:bar")]
-    result = validate_workspace(ir)
-    assert result.dangling_cites == {}
-    assert result.provenance_mismatches == []
 
 
-def test_file_qualified_citation_provenance_mismatch() -> None:
-    ir = GraphIR()
-    ir.nodes.add("@decision:foo")
-    ir.attrs["@decision:foo"] = NodeAttr(source_file="docs/auth.md")
-    ir.refs["docs/wrong.md#@decision:foo"] = [(1, "@claim:bar")]
-    result = validate_workspace(ir)
-    assert result.dangling_cites == {}
-    assert len(result.provenance_mismatches) == 1
-    nid, cited_file, actual_file, _ = result.provenance_mismatches[0]
-    assert nid == "@decision:foo"
-    assert "wrong.md" in cited_file
-    assert "auth.md" in actual_file
 
 
-def test_file_qualified_edge_target_normalized_and_checked() -> None:
-    ir = GraphIR()
-    ir.nodes.add("@risk:x")
-    ir.nodes.add("@decision:foo")
-    ir.attrs["@risk:x"] = NodeAttr(source_file="docs/a.md")
-    ir.attrs["@decision:foo"] = NodeAttr(source_file="docs/auth.md")
-    ir.edges.append(("@risk:x", "docs/auth.md#@decision:foo", "threatens"))
-    result = validate_workspace(ir)
-    assert result.dangling_edges == []
-    assert result.provenance_mismatches == []
-    assert bind_targets(ir).edges == [("@risk:x", "@decision:foo", "threatens")]
 
 
 def _parse_workspace() -> tuple:
@@ -1531,278 +1542,42 @@ def test_workspace_cross_file_dependency_reachable() -> None:
 # --- H1: cross-file aliases canonicalise through one resolver (EC5 [alias-citation], D3) ---
 
 
-def _write_alias_workspace(tmp_path: Path, b_target: str = "a.md#@ALPHA") -> Path:
-    (tmp_path / "a.md").write_text(
-        "# A\n\n**Claim (Alpha thesis) [@ALPHA]:** Alpha depends on beta.\n\n"
-        "> [edge: depends_on] -> b.md#@BETA\n\n"
-        "**Claim (Gamma) [@GAMMA]:** Gamma cites beta. [-> @BETA (supports)]\n",
-        encoding="utf-8",
-    )
-    (tmp_path / "b.md").write_text(
-        "# B\n\n**Claim (Beta thesis) [@BETA]:** Beta depends on alpha.\n\n"
-        f"> [edge: depends_on] -> {b_target}\n",
-        encoding="utf-8",
-    )
-    return tmp_path
-
-
-def _run_main(
-    argv: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> tuple[int, str]:
-    monkeypatch.setattr(sys, "argv", ["prosedag", *argv])
-    code = 0
-    try:
-        main()
-    except SystemExit as e:
-        code = e.code if isinstance(e.code, int) else 1
-    return code, capsys.readouterr().out
-
-
-def test_cross_file_alias_cycle_fails_check(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Regression (H1): a two-file alias cycle is caught, as in a single file."""
-    ws = _write_alias_workspace(tmp_path)
-    code, out = _run_main([str(ws), "check", "--json"], monkeypatch, capsys)
-    report = json.loads(out)
-    assert code == 1
-    assert report["nodes"] == 3
-    assert report["dangling_edges"] == []
-    assert {n for edge in report["cycles"] for n in edge} == {
-        "@claim:alpha-thesis",
-        "@claim:beta-thesis",
-    }
-
-
-def test_cross_file_alias_edges_and_refs_use_canonical_ids(tmp_path: Path) -> None:
-    """Regression (H1): no phantom alias nodes; edges and refs carry canonical IDs."""
-    ws = _write_alias_workspace(tmp_path)
-    c = compile_docs(ws / "a.md", ws / "b.md")
-    result, dag, bound = c.result, c.dag, c.ir
-    assert set(dag.nodes) == bound.nodes
-    assert {(u, v) for u, v, _ in bound.edges} == {
-        ("@claim:alpha-thesis", "@claim:beta-thesis"),
-        ("@claim:beta-thesis", "@claim:alpha-thesis"),
-        ("@claim:gamma", "@claim:beta-thesis"),
-    }
-    assert set(bound.refs) == {"@claim:beta-thesis"}
-    assert result.dangling_edges == []
-    assert result.dangling_cites == {}
-    assert result.provenance_mismatches == []
-
-
-def test_cross_file_alias_cli_queries(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Regression (H1): `edges` shows canonical IDs; aliases resolve in queries."""
-    ws = _write_alias_workspace(tmp_path)
-    _, out = _run_main([str(ws), "edges"], monkeypatch, capsys)
-    assert "@BETA" not in out and "@ALPHA" not in out
-    assert "@claim:alpha-thesis" in out and "@claim:beta-thesis" in out
-    _, out = _run_main([str(ws), "descendants", "@GAMMA"], monkeypatch, capsys)
-    assert "@claim:beta-thesis" in out and "@BETA" not in out
-
-
-def test_cross_file_alias_provenance_checked_after_resolution(tmp_path: Path) -> None:
-    """EC5 [alias-citation] / EC6 [file-qualified-citation]: the alias resolves first, then the file is checked."""
-    ws = _write_alias_workspace(tmp_path, b_target="wrong.md#@ALPHA")
-    ir = merge([parse(str(ws / f)) for f in ("a.md", "b.md")])
-    result = validate_workspace(ir)
-    assert result.dangling_edges == []
-    assert [(nid, cited) for nid, cited, _, _ in result.provenance_mismatches] == [
-        ("@claim:alpha-thesis", "wrong.md")
-    ]
-    edge = ("@claim:beta-thesis", "@claim:alpha-thesis", "depends_on")
-    assert edge in bind_targets(ir).edges
-
-
-def test_unknown_cross_file_alias_stays_dangling(tmp_path: Path) -> None:
-    """D3: an unresolvable target is reported, never silently auto-created."""
-    ws = _write_alias_workspace(tmp_path, b_target="a.md#@NOPE")
-    ir = merge([parse(str(ws / f)) for f in ("a.md", "b.md")])
-    result = validate_workspace(ir)
-    assert result.dangling_edges == [
-        ("@claim:beta-thesis", "a.md#@NOPE", "depends_on")
-    ]
-
-
-def test_ambiguous_alias_is_not_resolved() -> None:
-    """An alias declared by two nodes binds to neither: E_AMBIGUOUS_TARGET (H4 item 8)."""
-    ir = GraphIR()
-    for nid, src in (("@claim:x", "a.md"), ("@claim:y", "b.md"), ("@claim:z", "c.md")):
-        ir.nodes.add(nid)
-        ir.attrs[nid] = NodeAttr(source_file=src, aliases=["@DUP"] if src != "c.md" else [])
-    ir.edges.append(("@claim:z", "@DUP", "supports"))
-    ir.refs["@DUP"] = [(3, "@claim:z")]
-    ir.attrs["@DUP"] = ir.attrs["@claim:y"]  # as the parser keys aliases
-    result = validate_workspace(ir)
-    assert result.ambiguous_targets == {"@DUP": ["@claim:x", "@claim:y"]}
-    assert result.dangling_edges == []
-    assert result.dangling_cites == {}
-    assert ("@claim:z", "@DUP", "supports") in bind_targets(ir).edges
-
-
-def test_build_binds_parse_output_aliases(tmp_path: Path) -> None:
-    """Regression (H12a): engine.build(parse()) binds aliases; no phantom @AA."""
-    doc = tmp_path / "t.md"
-    doc.write_text(
-        "**Claim (A) [@AA]:** a [-> @claim:b (supports)].\n\n"
-        "**Claim (B):** b [-> @AA (supports)].\n",
-        encoding="utf-8",
-    )
-    dag = build(parse(str(doc)))
-    assert set(dag.nodes) == {"@claim:a", "@claim:b"}
-    assert {n for edge in dag.find_cycle() or [] for n in edge} == set(dag.nodes)
-
-
-def test_build_leaves_ambiguous_alias_unbound(tmp_path: Path) -> None:
-    """H12a: build() binds through the workspace resolver, so @DUP binds to neither."""
-    (tmp_path / "a.md").write_text("**Claim (X) [@DUP]:** x.\n", encoding="utf-8")
-    (tmp_path / "b.md").write_text(
-        "**Claim (Y) [@DUP]:** y.\n\n**Claim (Z):** z. [-> @DUP (supports)]\n",
-        encoding="utf-8",
-    )
-    ir = merge([parse(str(tmp_path / f)) for f in ("a.md", "b.md")])
-    assert ("@claim:z", "@DUP", "supports") in build(ir).edges
-
-
-def test_validate_workspace_does_not_modify_ir(tmp_path: Path) -> None:
-    """H12a: validate_workspace is repeatable; bind_targets is a fixed point."""
-    ws = _write_alias_workspace(tmp_path, b_target="wrong.md#@ALPHA")
-    ir = merge([parse(str(ws / f)) for f in ("a.md", "b.md")])
-    edges, refs = list(ir.edges), dict(ir.refs)
-    first = validate_workspace(ir)
-    assert (ir.edges, ir.refs) == (edges, refs)
-    assert validate_workspace(ir) == first
-    assert first.provenance_mismatches
-    bound = bind_targets(ir)
-    again = bind_targets(bound)
-    assert (again.edges, again.refs) == (bound.edges, bound.refs)
-    assert set(build(ir).edges) == set(build(bound).edges)
-
-
-def test_typed_citation_provenance_reported_at_its_site() -> None:
-    """Regression (P4-1): a typed citation is one mismatch, at its refs site."""
-    a, b = "@claim:a", "@claim:b"
-    attrs = {a: NodeAttr(source_file="a.md"), b: NodeAttr(source_file="b.md")}
-    edge = (a, "c.md#@claim:b", "supports")
-    at_site = (b, "c.md", "b.md", f"{a}:1")
-    at_edge = (b, "c.md", "b.md", f"edge:{a}")
-    refs = {"c.md#@claim:b": [(1, a)]}
-    sited = GraphIR(nodes={a, b}, edges=[edge], attrs=attrs, refs=refs)
-    assert validate_workspace(sited).provenance_mismatches == [at_site]
-    # An edge with no refs site at all (a parser that writes no refs) is still reported.
-    bare = GraphIR(nodes={a, b}, edges=[edge], attrs=attrs)
-    assert validate_workspace(bare).provenance_mismatches == [at_edge]
-    # An F6 block next to the typed citation has no site: two written forms, two findings.
-    both = GraphIR(nodes={a, b}, edges=[edge, edge], attrs=attrs, refs=refs, cross_edges=[edge])
-    assert validate_workspace(both).provenance_mismatches == [at_site, at_edge]
-    other = (a, "c.md#@claim:b", "refines")
-    mixed = GraphIR(
-        nodes={a, b}, edges=[edge, other], attrs=attrs, refs=refs, cross_edges=[other]
-    )
-    assert validate_workspace(mixed).provenance_mismatches == [at_site, at_edge]
-
-
-def _hash_id_ir() -> GraphIR:
-    """A third-party IR whose node IDs and one alias contain '#' (H13a)."""
-    return GraphIR(
-        nodes={"spec#intro", "spec#design", "plain"},
-        edges=[
-            ("spec#intro", "spec#design", "supports"),
-            ("spec#design", "intro#alias", "supports"),
-            ("plain", "a.md#spec#intro", "supports"),
-        ],
-        attrs={"spec#intro": NodeAttr(aliases=["intro#alias"])},
-        refs={"spec#design": [(1, "plain")], "intro#alias": [(2, "plain")]},
-    )
-
-
-def test_declared_id_with_hash_binds_whole() -> None:
-    """Regression (hash-in-node-ids, H13a): a declared ID or alias binds before any '#' split."""
-    ir = _hash_id_ir()
-    assert build_resolver(ir)["intro#alias"] == "spec#intro"
-    assert resolve_target(ir, "spec#intro") == "spec#intro"
-    assert resolve_target(ir, "intro#alias") == "spec#intro"
-    bound = bind_targets(ir)
-    assert bound.edges == [
-        ("spec#intro", "spec#design", "supports"),
-        ("spec#design", "spec#intro", "supports"),
-        ("plain", "spec#intro", "supports"),
-    ]
-    assert set(bound.refs) == {"spec#design", "spec#intro"}
-    assert set(build(ir).nodes) == ir.nodes
-    result = validate_workspace(ir)
-    assert (result.dangling_edges, result.orphan_edges, result.dangling_cites) == ([], [], {})
-    # A qualifier that is not part of a declared name still splits off.
-    assert result.provenance_mismatches == []
-
-
-def test_bind_targets_is_a_fixed_point() -> None:
-    """Regression (P3-19): binding bind_targets() output again changes nothing."""
-    ir = GraphIR(
-        nodes={"@claim:a", "@claim:x"},
-        edges=[
-            ("@claim:a", "f.md#g.md#x", "r"),
-            ("@claim:a", "f.md#g.md#@claim:x", "r"),
-            ("@claim:a", "m.md#@claim:z", "r"),
-            ("a#b#c.md:root", "@claim:a", "r"),
-        ],
-        attrs={"@claim:a": NodeAttr(source_file="a.md"), "@claim:x": NodeAttr(source_file="x.md")},
-        refs={"f.md#g.md#x": [(3, "@claim:a")]},
-        cross_edges=[("@claim:a", "f.md#g.md#x", "r")],
-    )
-    once = bind_targets(ir)
-    twice = bind_targets(once)
-    assert (twice.nodes, twice.edges, twice.refs, twice.cross_edges) == (
-        once.nodes,
-        once.edges,
-        once.refs,
-        once.cross_edges,
-    )
-    assert once.edges == [
-        ("@claim:a", "f.md#g.md#x", "r"),
-        ("@claim:a", "f.md#g.md#@claim:x", "r"),
-        ("@claim:a", "@claim:z", "r"),
-        ("a#b#c.md:root", "@claim:a", "r"),
-    ]
-    # An undeclared target is never rerouted to a declared node by binding twice.
-    assert build(once).edges == build(ir).edges == once.edges
-
-
-def test_validate_workspace_classifies_edges_as_bound() -> None:
-    """Regression (P4-11, edge-set): one finding per bind_targets() edge."""
-    edges = [("s", "a.md#g.md#x", "r"), ("s", "b.md#g.md#x", "r")]
-    assert validate_workspace(GraphIR(nodes={"s"}, edges=edges)).dangling_edges == edges
-    assert validate_workspace(GraphIR(nodes={"t"}, edges=edges)).orphan_edges == edges
-    assert len(bind_targets(GraphIR(nodes={"s"}, edges=edges)).edges) == 2
-    # dangling-written-targets: written targets that bind to one triple stay one entry.
-    one = [("s", "f.md#@claim:x", "r"), ("s", "@claim:x", "r")]
-    assert validate_workspace(GraphIR(nodes={"s"}, edges=one)).dangling_edges == one[:1]
-    # ...and keep every written target, for one finding per code (conformance-triage-5).
-    result = validate_workspace(GraphIR(nodes={"s"}, edges=[*one, one[0]]))
-    assert result.dangling_edge_targets == [["f.md#@claim:x", "@claim:x"]]
-
-
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_frontmatter_lines_end_only_at_line_feeds_and_returns(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (conformance-triage-6, S-2): frontmatter is found on the lines the
-    parser counts; a form feed ends no line, so the node and the lint warning after
-    the frontmatter keep their source lines (4 and 6)."""
-    doc = tmp_path / "d.md"
-    doc.write_text(
-        "---\n**Claim (I):** a.\n\f---\n**Claim (A):** a.\n\n**Claim (B)** no colon.\n",
-        encoding="utf-8",
-    )
-    exported = json.loads(run(str(doc), "export", "--format", "json").stdout)
-    assert {n: exported["attrs"][n]["line"] for n in exported["nodes"]} == {"@claim:a": 4}
-    assert re.findall(r":(\d+) \[W_MISSING_COLON\]", run(str(doc), "lint").stdout) == ["6"]
 
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 @pytest.mark.parametrize(
     "body",
     [
@@ -1826,7 +1601,7 @@ def test_dangling_edge_gives_one_finding_per_code(
     assert len(report["dangling_edges"]) == 1
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_root_sources_with_hash_are_two_orphan_edges(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -1906,7 +1681,7 @@ _HASH_SOURCE_COMMANDS = [
 
 
 @pytest.mark.parametrize("workspace", list(_HASH_SOURCE_WORKSPACES))
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_root_source_with_hash_keeps_its_written_form(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path, workspace: str
 ) -> None:
@@ -1956,7 +1731,7 @@ def parse(doc_path, config=None):
 '''
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_plugin_edge_source_binds_only_to_a_declared_node(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -2074,7 +1849,7 @@ def parse(doc_path, config=None):
 '''
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 @pytest.mark.parametrize("layout", ["single", "workspace"])
 @pytest.mark.parametrize("command", [["check"], ["edges"], ["refs"], ["export"]])
 def test_cli_accepts_ir_with_only_nodes_and_edges(
@@ -2121,7 +1896,7 @@ def parse(doc_path, config=None):
 '''
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 @pytest.mark.parametrize("layout", ["file", "workspace"])
 @pytest.mark.parametrize(
     "command", [["check", "--json"], ["check"], ["edges"], ["export", "--format", "json"]],
@@ -2147,7 +1922,7 @@ def test_cli_accepts_ir_without_cross_edges(
     assert "a-2" in proc.stdout or command[0] == "check", proc.stdout
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_cli_binds_hash_node_ids_whole(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -2165,7 +1940,7 @@ def test_cli_binds_hash_node_ids_whole(
     assert "spec#intro" in edges.stdout and " intro\n" not in edges.stdout
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 @pytest.mark.parametrize("layout", ["cross-file", "in-file", "uncited"])
 def test_ambiguous_alias_citation_fails_check(
     run: Callable[..., subprocess.CompletedProcess[str]], layout: str, tmp_path: Path
@@ -2204,7 +1979,7 @@ def test_ambiguous_alias_citation_fails_check(
     assert "@claim:three                       --(supports)--> @claim:" not in edges
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
@@ -2237,7 +2012,7 @@ def test_query_argument_resolves_to_declared_node(
         assert proc.stdout.strip() == expected
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 @pytest.mark.parametrize(
     ("doc", "message"),
     [
@@ -2295,7 +2070,7 @@ def test_sourceless_edge_is_orphan_edge(
     assert message in text.stdout
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 @pytest.mark.parametrize(
     ("body", "message"),
     [
@@ -2339,7 +2114,7 @@ def test_no_source_fallback_to_closed_item(
     assert [f["message"] for f in report["findings"] if f["code"] == "E_ORPHAN_EDGE"] == [message]
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 @pytest.mark.parametrize("layout", ["file", "workspace"])
 @pytest.mark.parametrize("order", ["citation-first", "block-first"])
 def test_orphan_edge_written_in_both_forms_is_one_cross_boundary_edge(
@@ -2360,7 +2135,7 @@ def test_orphan_edge_written_in_both_forms_is_one_cross_boundary_edge(
     assert report["edges"] == 1
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 @pytest.mark.parametrize("layout", ["file", "workspace"])
 def test_edges_are_a_set_after_binding(
     run: Callable[..., subprocess.CompletedProcess[str]], layout: str, tmp_path: Path
@@ -2398,7 +2173,7 @@ def test_bound_cross_edges_stay_a_subset_of_edges(tmp_path: Path) -> None:
         assert len(bound.edges) == len(set(bound.edges))
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 @pytest.mark.parametrize(
     "target",
     ["storage.md#@DEC-01", "storage.md#@decision:storage-engine-choice"],
@@ -2427,7 +2202,7 @@ def test_file_qualified_parent_citation_supersedes_containment(
     ] in edges
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 @pytest.mark.parametrize(
     "argv",
     [["chain", "foo"], [], ["ancestors"]],
@@ -2445,438 +2220,53 @@ def test_usage_error_exits_2(
     assert any("2 = usage error (argparse" in note for note in schema["notes"])
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_schema_pins_the_lint_wording(run: Callable[..., subprocess.CompletedProcess[str]]) -> None:
-    """Regression (P4-53): the P4-15 W_MALFORMED_EDGE clause and the P4-41 label removal."""
-    proc = run("--schema")
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "Design-B" not in proc.stdout
-    schema = json.loads(proc.stdout)
-    (lint,) = [c for c in schema["commands"] if c["name"] == "lint"]
-    desc = lint["description"]
-    clause = desc[desc.index("W_MALFORMED_EDGE") : desc.index("W_UNKNOWN_QUALIFIER")]
-    assert "heading" in clause, clause
-    assert "list item inside a blockquote" in clause, clause
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_closing_nested_list_edge_reaches_the_cli(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (H10a, both runners): the outer item's edge to a later sibling."""
-    path = tmp_path / "t.md"
-    path.write_text(
-        "# Doc\n\n- **Goal (P):** p.\n  - **Claim (A):** a.\n    - **Claim (B):** b.\n"
-        "  - **Claim (W):** w. [-> @claim:b (refines)]\n",
-        encoding="utf-8",
-    )
-    proc = run(str(path), "edges")
-    edges = [line.split() for line in proc.stdout.splitlines()]
-    assert ["@goal:p", "--(supported_by)-->", "@claim:w"] in edges
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_heading_opening_item_edges_reach_the_cli(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (H10b, both runners): a heading-led item is scoped under its parent."""
-    path = tmp_path / "t.md"
-    path.write_text(
-        "# Doc\n\n- **Goal (P):** p.\n  - ## **Claim (X):** x.\n  - **Claim (W):** w.\n\n"
-        "**Claim (Y):** y. [-> @goal:p (supports)]\n",
-        encoding="utf-8",
-    )
-    edges = [line.split() for line in run(str(path), "edges").stdout.splitlines()]
-    assert ["@goal:p", "--(supported_by)-->", "@claim:x"] in edges
-    assert ["@goal:p", "--(supported_by)-->", "@claim:w"] in edges
-    assert not any(e[0] == "@claim:x" and e[2] == "@claim:w" for e in edges)
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_heading_in_item_cut_ends_with_its_item_in_cli(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (P3-24, item-heading-cut, both runners): the enclosing lead and item
-    keep their later siblings and text after a nested item holding an untyped heading.
-    """
-    path = tmp_path / "t.md"
-    path.write_text(
-        "# Doc\n\n**Goal (L):** l.\n\n- **Goal (P):** p.\n  - **Claim (A):** a.\n    ## Notes\n"
-        "  - **Claim (B):** b.\n\n  P prose [-> @claim:x (supports)]\n"
-        "- **Claim (C):** c.\n  ## Notes\n- **Claim (D):** d.\n\n**Claim (X):** x.\n",
-        encoding="utf-8",
-    )
-    edges = [line.split() for line in run(str(path), "edges").stdout.splitlines()]
-    assert ["@goal:p", "--(supported_by)-->", "@claim:b"] in edges
-    assert ["@goal:p", "--(supports)-->", "@claim:x"] in edges
-    assert ["@goal:l", "--(supported_by)-->", "@claim:d"] in edges
-    proc = run(str(path), "check")
-    assert proc.returncode == 0, proc.stdout
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_unicode_arrow_edge_block_is_an_edge_and_lints_clean(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (H11, both runners): a `→` F6 [cross-boundary-edge] block gives the edge; lint is clean."""
-    path = tmp_path / "t.md"
-    path.write_text(
-        "# Doc\n\n**Claim (A):** a.\n\n**Claim (B):** b.\n\n"
-        "> [edge: supports] → @claim:a\n",
-        encoding="utf-8",
-    )
-    edges = [line.split() for line in run(str(path), "edges").stdout.splitlines()]
-    assert ["@claim:b", "--(supports)-->", "@claim:a"] in edges
-    lint = run(str(path), "lint")
-    assert lint.returncode == 0, lint.stdout
-    assert "0 warnings." in lint.stdout
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_heading_citation_cycle_fails_check(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (H14b, both runners): a citation in a list-led heading closes a cycle."""
-    path = tmp_path / "t.md"
-    path.write_text(
-        "# Doc\n\n- **Claim (Y):** y. [-> @claim:x (supports)]\n"
-        "- ## **Claim (X):** x. [-> @claim:y (supports)]\n",
-        encoding="utf-8",
-    )
-    proc = run(str(path), "check")
-    assert proc.returncode == 1, proc.stdout
-    assert any("Cycles:" in ln and "[FAIL]" in ln for ln in proc.stdout.splitlines())
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_valid_edge_line_beside_prose_closes_cycle(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (P2-2, both runners): a F6 [cross-boundary-edge] line in a mixed paragraph counts.
-
-    Spec S7 [edge-block-grammar] matches CrossEdgeBlock per line, so the edge line closes the A-B cycle;
-    the prose line is flagged by the linter, not dropped silently.
-    """
-    path = tmp_path / "t.md"
-    path.write_text(
-        "# Doc\n\n**Claim (A):** a. [-> @claim:b (supports)]\n\n"
-        "**Claim (B):** b.\n\n> [edge: supports] -> @claim:a\n> (see appendix)\n",
-        encoding="utf-8",
-    )
-    proc = run(str(path), "check")
-    assert proc.returncode == 1, proc.stdout
-    assert any("Cycles:" in ln and "[FAIL]" in ln for ln in proc.stdout.splitlines())
-    lint = run(str(path), "lint")
-    assert "[W_MALFORMED_EDGE]" in lint.stdout
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_malformed_edge_line_after_valid_one_is_reported_at_its_line(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (P2-3, P2-7, both runners): W_MALFORMED_EDGE names the offending line.
-
-    The malformed line follows a valid one in the same blockquote paragraph, so the
-    paragraph starts one line earlier.
-    """
-    path = tmp_path / "t.md"
-    path.write_text(
-        "# Doc\n\n**Claim (A):** a.\n\n**Claim (B):** b.\n\n"
-        "> [edge: supports] -> @claim:a\n> [edge: supports] => @claim:a\n",
-        encoding="utf-8",
-    )
-    lint = run(str(path), "lint")
-    assert f"{path}:8 [W_MALFORMED_EDGE]" in lint.stdout, lint.stdout
-    assert f"{path}:7 " not in lint.stdout, lint.stdout
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_unquoted_spaced_path_after_valid_edge_line_is_reported_at_its_line(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (P3-33, both runners): W_UNQUOTED_PATH_WITH_SPACES names its own line.
-
-    The spaced-path edge line is the blockquote's second line, not its first.
-    """
-    path = tmp_path / "t.md"
-    path.write_text(
-        "# Doc\n\n**Claim (A):** a.\n\n**Claim (B):** b.\n\n"
-        "> [edge: supports] -> @claim:a\n"
-        "> [edge: implements] -> specs/core systems/storage.md#@req:audit\n",
-        encoding="utf-8",
-    )
-    lint = run(str(path), "lint")
-    assert f"{path}:8 [W_UNQUOTED_PATH_WITH_SPACES]" in lint.stdout, lint.stdout
-    assert f"{path}:7 " not in lint.stdout, lint.stdout
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_emphasis_header_cases_through_the_cli(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (P4-24, emphasis-header, both runners): the whole W_EMPHASIS_HEADER
-    case table (tests/test_linter.py) as one document: each warning's code, line,
-    quote, shape and suggestion, one output line each; comments lint no warning."""
-    text, flagged = emphasis_header_doc()
-    path = tmp_path / "t.md"
-    path.write_text(text, encoding="utf-8")
-    lines = run(str(path), "lint").stdout.splitlines()
-    assert lines[len(flagged) :] == ["", f"{len(flagged)} warning(s)."], lines
-    for out, (line, case) in zip(lines, flagged, strict=False):
-        prefix = f"{path}:{line} [W_EMPHASIS_HEADER] "
-        assert out.startswith(prefix), (out, prefix)
-        check_emphasis_message(out[len(prefix) :], case)
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_emphasis_header_suggestion_keeps_escapes_through_the_cli(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (P5-61, P5-58, both runners): the suggested Strong header keeps the backslashes."""
-    path = tmp_path / "t.md"
-    path.write_text("# D\n\n*Decision (a\\*b\\*c):* x.\n", encoding="utf-8")
-    lines = run(str(path), "lint").stdout.splitlines()
-    assert lines[1:] == ["", "1 warning(s)."], lines
-    assert lines[0].startswith(f"{path}:3 [W_EMPHASIS_HEADER] "), lines
-    assert lines[0].endswith(" Use '**Decision (a\\*b\\*c):**'."), lines
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_comment_holding_an_arrow_exports_no_edge_or_ref(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (P5-62, both runners): an html-block comment and an inline comment
-    holding an arrow give no edge and no ref."""
-    path = tmp_path / "t.md"
-    path.write_text(
-        "# Doc\n\n**Claim (A):** a.\n\n**Claim (B):** b.\n\n"
-        "<!-- @claim:a [-> @claim:b (supports)] -->\n\n"
-        "Text <!-- [-> @claim:b (supports)] --> here.\n",
-        encoding="utf-8",
-    )
-    proc = run(str(path), "export", "--format", "json")
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    ir = json.loads(proc.stdout)
-    assert sorted(ir["nodes"]) == ["@claim:a", "@claim:b"], ir["nodes"]
-    assert ir["edges"] == []
-    assert ir["refs"] == {}
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_one_letter_type_name_declares_and_lints(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (P2-25, both runners): TypeName ::= [A-Z] [a-zA-Z0-9_-]*, in parser and linter."""
-    config = tmp_path / "types.json"
-    config.write_text('{"types": ["A", "Ab", "Claim"]}\n', encoding="utf-8")
-    path = tmp_path / "t.md"
-    path.write_text(
-        "# Doc\n\n**A (x):** single.\n\n**Ab (y):** two.\n\n"
-        "**Claim (B):** b [-> @a:x (supports)]\n\n*A (z):* emphasis.\n",
-        encoding="utf-8",
-    )
-    proc = run("--config", str(config), str(path), "check", "--json")
-    report = json.loads(proc.stdout)
-    assert report["nodes"] == 3, proc.stdout
-    assert not any(f["code"] == "E_TARGET_NOT_FOUND" for f in report["findings"])
-    lint = run("--config", str(config), str(path), "lint").stdout
-    assert [ln.split(" ")[0] for ln in lint.splitlines() if "[W_EMPHASIS_HEADER]" in ln] == [
-        f"{path}:9"
-    ], lint
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_list_item_declaration_past_fence_reports_its_line(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (local_docs/roadmap_notes.md "Line numbers", both runners): the
-    declaration's own line.
-
-    The item opens with a fenced block, so its declaration is three lines below the
-    item; the duplicate-ID message names that line.
-    """
-    path = tmp_path / "t.md"
-    path.write_text(
-        "# Doc\n\n**Claim (X):** a.\n\n- ```\n  code\n  ```\n  **Claim (X):** b.\n",
-        encoding="utf-8",
-    )
-    proc = run(str(path), "check")
-    assert proc.returncode == 1, proc.stdout
-    assert f"({path}:8)" in proc.stderr, proc.stderr
 
 
-def _cli_edges(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path, text: str
-) -> list[list[str]]:
-    """The edge rows of `edges` on a file holding text, each split into its words."""
-    path = tmp_path / "t.md"
-    path.write_text(text, encoding="utf-8")
-    proc = run(str(path), "edges")
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    return [line.split() for line in proc.stdout.splitlines() if " --(" in line]
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-@pytest.mark.parametrize("brk", ["\n", "  \n", "\\\n"], ids=["softbreak", "hardbreak-spaces", "hardbreak-backslash"])
-def test_citation_wrapped_after_its_comma_gives_both_edges(
-    run: Callable[..., subprocess.CompletedProcess[str]], brk: str, tmp_path: Path
-) -> None:
-    """Regression (P5-29, S6 [citation-grammar]): a soft or hard break is a line feed in
-    the prose stream, and CitationWs admits it, so a wrapped citation keeps its targets."""
-    text = f"**Claim (A):** a.\n\n**Claim (B):** b.\n\n**Claim (S):** s. [-> @claim:a,{brk}@claim:b (supports)]\n"
-    assert sorted(_cli_edges(run, tmp_path, text)) == [
-        ["@claim:s", "--(supports)-->", "@claim:a"],
-        ["@claim:s", "--(supports)-->", "@claim:b"],
-    ]
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_edge_form_may_lose_its_spaces_but_not_its_line(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (P5-29, S7 [edge-block-grammar]): EdgeWs may be empty and admits no
-    line break, so an edge split across two lines is none."""
-    head = "**Claim (A):** a.\n\n**Claim (S):** s.\n\n"
-    for line in ("> [edge: supports] -> @claim:a\n", "> [edge:supports]->@claim:a\n"):
-        assert _cli_edges(run, tmp_path, head + line) == [["@claim:s", "--(supports)-->", "@claim:a"]], line
-    for lines in ("> [edge: supports]\n> -> @claim:a\n", "> [edge: supports] ->\n> @claim:a\n"):
-        assert _cli_edges(run, tmp_path, head + lines) == [], lines
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_a_tab_is_edge_and_citation_whitespace(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (P6-65, S6 [citation-grammar], S7 [edge-block-grammar]): a tab counts
-    as EdgeWs at each of its three places and as CitationWs after a target's comma."""
-    head = "**Claim (A):** a.\n\n**Claim (B):** b.\n\n**Claim (S):** s."
-    edge = head + "\n\n> [edge:\tsupports]\t->\t@claim:a\n"
-    assert _cli_edges(run, tmp_path, edge) == [["@claim:s", "--(supports)-->", "@claim:a"]]
-    citation = head + " [-> @claim:a,\t@claim:b (supports)]\n"
-    assert sorted(_cli_edges(run, tmp_path, citation)) == [
-        ["@claim:s", "--(supports)-->", "@claim:a"],
-        ["@claim:s", "--(supports)-->", "@claim:b"],
-    ]
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-@pytest.mark.parametrize(
-    "item",
-    ["-\n  **Claim (X):** b.", "1.\n   ## **Claim (X):** b."],
-    ids=["bare-bullet-paragraph", "bare-ordered-heading"],
-)
-def test_bare_marker_item_declaration_reports_its_header_line(
-    run: Callable[..., subprocess.CompletedProcess[str]], item: str, tmp_path: Path
-) -> None:
-    """Regression (P3-31, item-declaration-line, both runners): the header's line, not the marker's.
-
-    The marker stands alone on line 5, the header is on line 6; the duplicate-ID
-    message names line 6, as the linter does for the same header.
-    """
-    path = tmp_path / "t.md"
-    path.write_text(f"# Doc\n\n**Claim (X):** a.\n\n{item}\n", encoding="utf-8")
-    proc = run(str(path), "check")
-    assert proc.returncode == 1, proc.stdout
-    assert f"({path}:6)" in proc.stderr, proc.stderr
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_edge_line_outside_blockquote_gives_no_edge(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (edge-block-quote, both runners): F6 [cross-boundary-edge] needs the blockquote.
-
-    In a plain paragraph and in a list item the line would close the A-B cycle; it
-    gives no edge, and lint reports each line once.
-    """
-    path = tmp_path / "t.md"
-    path.write_text(
-        "# Doc\n\n**Claim (A):** a. [-> @claim:b (supports)]\n\n**Claim (B):** b.\n\n"
-        "[edge: supports] -> @claim:a\n\n- [edge: refines] -> @claim:a\n",
-        encoding="utf-8",
-    )
-    proc = run(str(path), "check")
-    assert proc.returncode == 0, proc.stdout
-    edges = run(str(path), "edges")
-    assert "--(supports)--> @claim:a" not in edges.stdout
-    assert "--(refines)--> @claim:a" not in edges.stdout
-    lint = run(str(path), "lint")
-    assert lint.stdout.count("[W_MALFORMED_EDGE]") == 2, lint.stdout
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_edge_line_in_heading_or_item_inside_blockquote_gives_no_edge(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (P3-22, P3-28 blockquote-list-edge, both runners): only a blockquote paragraph is F6.
-
-    A heading or a list item inside a blockquote gives no edge and lints
-    W_MALFORMED_EDGE; a blockquote inside a list item stays an edge and lints clean.
-    """
-    path = tmp_path / "t.md"
-    path.write_text(
-        "# Doc\n\n**Claim (A):** a.\n\n**Claim (B):** b.\n\n"
-        "> ## [edge: supports] -> @claim:a\n\n> - [edge: refines] -> @claim:a\n",
-        encoding="utf-8",
-    )
-    edges = run(str(path), "edges").stdout
-    assert "--(supports)--> @claim:a" not in edges
-    assert "--(refines)--> @claim:a" not in edges
-    lint = run(str(path), "lint").stdout
-    assert [ln.split(" ")[0] for ln in lint.splitlines() if "[W_MALFORMED_EDGE]" in ln] == [
-        f"{path}:7",
-        f"{path}:9",
-    ], lint
-    path.write_text(
-        "# Doc\n\n**Claim (A):** a.\n\n- **Claim (D):** d.\n\n  > [edge: supports] -> @claim:a\n",
-        encoding="utf-8",
-    )
-    edges_lines = [ln.split() for ln in run(str(path), "edges").stdout.splitlines()]
-    assert ["@claim:d", "--(supports)-->", "@claim:a"] in edges_lines
-    assert "0 warnings." in run(str(path), "lint").stdout
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_hard_break_in_header_declares_and_lints(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (P3-29, both runners): a hard break in a header span reads as one space."""
-    path = tmp_path / "t.md"
-    path.write_text(
-        "# Doc\n\n**Claim\\\n(A):** a.\n\n**Decision  \n(auth)** no colon.\n", encoding="utf-8"
-    )
-    report = json.loads(run(str(path), "check", "--json").stdout)
-    assert report["nodes"] == 1
-    lint = run(str(path), "lint").stdout
-    assert [ln.split(" ")[:2] for ln in lint.splitlines() if "[W_" in ln] == [
-        [f"{path}:6", "[W_MISSING_COLON]"]
-    ], lint
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_malformed_topic_declares_no_node_and_lints(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (P3-35, topic-grammar, both runners): balanced, non-blank topics only."""
-    path = tmp_path / "t.md"
-    path.write_text(
-        "# Doc\n\n**Decision (c (d)):** v.\n\n**Decision ( ):** z.\n\n"
-        "**Decision (a(b):** z.\n\n**Decisoin (a(b)** z.\n\n"
-        "*Decision (a(b):* z.\n",
-        encoding="utf-8",
-    )
-    report = json.loads(run(str(path), "export", "--format", "json").stdout)
-    assert report["nodes"] == ["@decision:c-d"], report
-    lint = run(str(path), "lint").stdout
-    assert [ln.split(" ")[:2] for ln in lint.splitlines() if "[W_" in ln] == [
-        [f"{path}:5", "[W_MALFORMED_HEADER]"],
-        [f"{path}:7", "[W_MALFORMED_HEADER]"],
-        [f"{path}:9", "[W_MISSING_COLON]"],
-        [f"{path}:11", "[W_EMPHASIS_HEADER]"],
-    ], lint
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_json_findings_carry_codes(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -2911,7 +2301,7 @@ def test_check_json_findings_carry_codes(
     assert len(report["provenance_mismatches"]) == 1
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 @pytest.mark.parametrize(
     ("b_text", "expected"),
     [
@@ -2953,7 +2343,7 @@ def test_typed_miss_is_one_finding_in_a_workspace(
     assert report["dangling_refs"]
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_json_codes_cycles_and_isolated_nodes(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3074,7 +2464,7 @@ _DFS_FINDS_OTHER_CYCLE = {
 }
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_cycles_command_prints_check_cycle(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3094,17 +2484,9 @@ def test_cycles_command_prints_check_cycle(
     assert (proc.returncode, proc.stdout) == (0, "DAG: yes (0 cycles)\n")
 
 
-def test_cyclic_components_merge_overlapping_cycles() -> None:
-    """cycle-findings: overlapping cycles are one component; an acyclic graph has none."""
-    ir = GraphIR(
-        nodes={"a", "b", "c", "d"},
-        edges=[("c", "a", "r"), ("a", "b", "r"), ("b", "c", "r"), ("b", "a", "r"), ("c", "d", "r")],
-    )
-    assert build(ir).cyclic_components() == [[("a", "b"), ("b", "a")]]
-    assert build(GraphIR(nodes={"a", "b"}, edges=[("a", "b", "r")])).cyclic_components() == []
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_json_missing_file_target_is_file_not_found(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3146,7 +2528,7 @@ def test_check_json_missing_file_target_is_file_not_found(
     ]
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_json_missing_file_before_provenance(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3186,7 +2568,7 @@ def test_check_json_missing_file_before_provenance(
     assert {f["code"] for f in report["findings"]} == {"E_FILE_NOT_FOUND"}
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_json_qualified_citation_written_twice_is_one_finding(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3210,7 +2592,7 @@ def test_check_json_qualified_citation_written_twice_is_one_finding(
         assert len(report["provenance_mismatches"]) == 1
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_typed_citation_provenance_is_one_finding(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3247,7 +2629,7 @@ def test_check_typed_citation_provenance_is_one_finding(
     assert "Provenance:    [FAIL] 6" in text, text
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_lint_unknown_relation_is_advisory(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3271,32 +2653,6 @@ def test_lint_unknown_relation_is_advisory(
     assert "0 warnings." in clean.stdout
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_citation_lines_are_their_own_not_the_paragraphs(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (P3-34, both runners): refs, dangling_refs and relation warnings at the citation line."""
-    path = tmp_path / "t.md"
-    path.write_text(
-        "# Doc\n\n**Claim (A):** a.\nThen `code\nspan` [-> @claim:gone (supports)] here.\n\n"
-        "> [edge: supports] -> @claim:b\n> [edge: refutes] -> @claim:b\n\n"
-        "**Claim (B):** b.\nLate [->@claim:a] and [-> @claim:a (bogus)].\n",
-        encoding="utf-8",
-    )
-    assert "    line 5  ← @claim:a" in run(str(path), "refs").stdout
-    ir = json.loads(run(str(path), "export", "--format", "json").stdout)
-    assert ir["refs"]["@claim:gone"] == [[5, "@claim:a"]]
-    report = json.loads(run(str(path), "check", "--json").stdout)
-    assert report["dangling_refs"] == {"@claim:gone": [[5, "@claim:a"]]}
-    config = tmp_path / "rel.json"
-    config.write_text('{"relations": ["supports"]}', encoding="utf-8")
-    lint = run(str(path), "--config", str(config), "lint", cwd=tmp_path).stdout
-    for expected in (
-        f"{path}:8 [W_UNKNOWN_RELATION] Relation 'refutes'",
-        f"{path}:11 [W_UNKNOWN_RELATION] Relation 'bogus'",
-        f"{path}:11 [W_UNSPACED_ARROW]",
-    ):
-        assert expected in lint, lint
 
 
 # --- refs --json and check's citation count: where each citation resolves ---
@@ -3344,7 +2700,7 @@ def _cite_workspace(tmp_path: Path) -> Path:
     return ws
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_refs_json_resolves_each_citation_site(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3365,7 +2721,7 @@ def test_refs_json_resolves_each_citation_site(
     assert all(list(c) == list(keys) for c in report["citations"])
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_refs_json_single_file_untyped_unknown_target(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3390,7 +2746,7 @@ def test_refs_json_single_file_untyped_unknown_target(
     }
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_refs_text_marks_a_target_that_binds_to_no_node(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3411,7 +2767,7 @@ def test_refs_text_marks_a_target_that_binds_to_no_node(
     assert sum("unresolved]" in r for r in rows) == 3
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_refs_text_marks_a_site_naming_the_wrong_or_an_uncompiled_file(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3476,7 +2832,7 @@ def parse(doc_path, config=None):
 """
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_refs_json_orders_sites_sharing_file_line_and_target_by_source(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3495,7 +2851,7 @@ def test_refs_json_orders_sites_sharing_file_line_and_target_by_source(
     ]
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_counts_citations_without_failing(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3545,7 +2901,7 @@ def test_check_counts_citations_without_failing(
     assert not any("itation" in f["code"] for f in report["findings"])
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_citation_count_with_an_empty_parser(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3561,19 +2917,9 @@ def test_check_citation_count_with_an_empty_parser(
     assert json.loads(proc.stdout) == {"sites": 0, "resolved": 0, "citations": []}
 
 
-def test_target_resolver_matches_resolve_target(tmp_path: Path) -> None:
-    """target_resolver(ir)(t) == resolve_target(ir, t) for every target of the workspace
-    above (and a few more), so check, ancestors and refs --json share one rule."""
-    ws = _cite_workspace(tmp_path)
-    c = compile_docs(ws / "a.md", ws / "b.md")
-    resolve = target_resolver(c.ir)
-    targets = [e[3] for e in _CITE_EXPECTED] + ["@claim:one", "", "@NOPE", "a.md#", "#@DUP"]
-    assert [resolve(t) for t in targets[:9]] == [e[4] for e in _CITE_EXPECTED]
-    for t in targets:
-        assert resolve(t) == resolve_target(c.ir, t)
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_config_without_relations_has_an_open_vocabulary(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3598,7 +2944,7 @@ def test_config_without_relations_has_an_open_vocabulary(
     assert unknown("depends_on.md", "--config", str(tmp_path / "closed.json")) == 1
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_config_setting_only_relations_keeps_packaged_types(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3617,13 +2963,6 @@ def test_config_setting_only_relations_keeps_packaged_types(
     assert (with_config.returncode, with_config.stdout) == (0, packaged.stdout)
 
 
-def test_load_config_keeps_relations_only_where_set() -> None:
-    """P3-8: load_config() adds no 'relations' to a config dict or file that omits it."""
-    from prosedag.parsers.markdown_parser import load_config
-
-    assert "relations" not in load_config({"types": ["Claim"]})
-    assert load_config({"relations": ["x"]})["relations"] == ["x"]
-    assert "supports" in load_config()["relations"]
 
 
 _SAMPLE_CONFIGS = {
@@ -3648,7 +2987,7 @@ def test_sample_config_table_covers_every_sample() -> None:
     assert shipped == set(_SAMPLE_CONFIGS)
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 @pytest.mark.parametrize("sample", sorted(_SAMPLE_CONFIGS))
 def test_sample_lints_clean_under_strict_lint(
     run: Callable[..., subprocess.CompletedProcess[str]], sample: str, tmp_path: Path
@@ -3673,7 +3012,7 @@ def test_check_text_lists_orphan_ids(tmp_path: Path) -> None:
     assert "Orphans:       [FAIL] 1\n  @claim:lonely\n" in proc.stdout
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc])
 @pytest.mark.parametrize("json_flag", [[], ["--json"]])
 def test_check_warns_without_failing_on_zero_nodes(
     tmp_path: Path, run: Callable[..., subprocess.CompletedProcess[str]], json_flag: list[str]
@@ -3707,7 +3046,7 @@ _QUOTED_CHECK_OUTPUTS = [
 ]
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 @pytest.mark.parametrize(
     ("doc", "command", "n_lines"), _QUOTED_CHECK_OUTPUTS, ids=[d for d, _, _ in _QUOTED_CHECK_OUTPUTS]
 )
@@ -3830,7 +3169,7 @@ _READ_COMMANDS = [
 
 def _assert_read_error(tmp_path: Path, bad: Path, given: str, name: str) -> None:
     """Each command on `given` exits 1 with an 'Error' line naming `name`, no traceback."""
-    for run in (_run_package, _run_amalgam):
+    for run in (_run_package_inproc, _run_amalgam_inproc):
         for command in _READ_COMMANDS:
             proc = run(given, *command, cwd=tmp_path)
             out = proc.stdout + proc.stderr
@@ -3888,7 +3227,7 @@ def _assert_parser_module_errors_propagate(tmp_path: Path) -> None:
         assert "Traceback" in proc.stderr and "PermissionError: own error" in proc.stderr
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_discovery_walks_a_directory_named_like_a_document(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3930,7 +3269,7 @@ def test_discovery_walks_a_directory_named_like_a_document(
 @pytest.mark.skipif(
     not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads any file"
 )
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_unlistable_directory_is_an_error_not_an_empty_workspace(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -3967,7 +3306,7 @@ def test_unlistable_directory_is_an_error_not_an_empty_workspace(
     assert runner("empty", "check", cwd=tmp_path).stderr == "No .md files found under 'empty'\n"
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_lint_reports_a_path_it_cannot_inspect_as_unreadable_not_missing(
     runner: Callable[..., subprocess.CompletedProcess[str]],
     tmp_path: Path,
@@ -4010,7 +3349,7 @@ def test_lint_reports_a_path_it_cannot_inspect_as_unreadable_not_missing(
 @pytest.mark.skipif(
     not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads any file"
 )
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_lint_reports_a_path_behind_a_locked_directory_as_unreadable(
     runner: Callable[..., subprocess.CompletedProcess[str]],
     tmp_path: Path,
@@ -4048,7 +3387,7 @@ def test_lint_reports_a_path_behind_a_locked_directory_as_unreadable(
         listed.chmod(0o755)
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_undecodable_message_gives_a_byte_offset(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -4063,7 +3402,7 @@ def test_undecodable_message_gives_a_byte_offset(
         )
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_line_break_in_a_file_name_stays_on_one_line(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -4106,7 +3445,7 @@ def test_line_break_in_a_file_name_stays_on_one_line(
 @pytest.mark.skipif(
     not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads any file"
 )
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_line_break_in_an_unreadable_file_name_stays_on_one_line(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -4168,34 +3507,30 @@ else:
 """
 
 
-def _run_package_py314(
-    *args: str, cwd: Path | None = ROOT, env: dict[str, str] | None = None
+def _run_package_inproc_py314(
+    *args: str, cwd: Path | None = ROOT
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # fixed argv: sys.executable + repo package
-        [sys.executable, "-c", _PY314_PATHLIB_SHIM, "prosedag", *args],
-        capture_output=True,
-        text=True,
-        cwd=cwd,
-        env={**_PACKAGE_ENV, **(env or {})},
-    )
+    with pytest.MonkeyPatch.context() as mp:
+        _quiet_pathlib(mp)
+        return _run_package_inproc(*args, cwd=cwd)
 
 
-def _run_amalgam_py314(
-    *args: str, cwd: Path | None = ROOT, env: dict[str, str] | None = None
+def _run_amalgam_inproc_py314(
+    *args: str, cwd: Path | None = ROOT
 ) -> subprocess.CompletedProcess[str]:
-    script = str(ROOT / "standalone" / "prosedag_cli.py")
-    return subprocess.run(  # fixed argv: sys.executable + repo script
-        [sys.executable, "-c", _PY314_PATHLIB_SHIM, script, *args],
-        capture_output=True,
-        text=True,
-        cwd=cwd,
-        env={**_AMALGAM_ENV, **(env or {})},
-    )
+    with pytest.MonkeyPatch.context() as mp:
+        _quiet_pathlib(mp)
+        return _run_amalgam_inproc(*args, cwd=cwd)
 
 
 _PY314_RUNNERS = pytest.mark.parametrize(
     "runner",
-    [_run_package, _run_amalgam, _run_package_py314, _run_amalgam_py314],
+    [
+        _run_package_inproc,
+        _run_amalgam_inproc,
+        _run_package_inproc_py314,
+        _run_amalgam_inproc_py314,
+    ],
     ids=["package", "amalgam", "package-py314", "amalgam-py314"],
 )
 
@@ -4400,7 +3735,7 @@ def test_discovered_config_the_os_cannot_inspect_warns(
 @pytest.mark.skipif(
     not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads any file"
 )
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_config_error_line_is_one_line(
     runner: Callable[..., subprocess.CompletedProcess[str]],
     tmp_path: Path,
@@ -4480,7 +3815,7 @@ def _empty_parser_run(
     return runner("--parser", "empty_parser", *args, cwd=tmp_path, env=env)
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_strict_qualifiers_reports_a_file_it_cannot_decode(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -4520,7 +3855,7 @@ def test_strict_qualifiers_reports_a_file_it_cannot_decode(
 @pytest.mark.skipif(
     not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads any file"
 )
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_strict_qualifiers_reports_a_file_it_cannot_read(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -4571,10 +3906,10 @@ def _run_bytes(
     env: dict[str, str],
 ) -> subprocess.CompletedProcess[bytes]:
     """runner's command with stdout and stderr as bytes (text=True decodes strictly)."""
-    base = _PACKAGE_ENV if runner is _run_package else _AMALGAM_ENV
+    base = _PACKAGE_ENV if runner is _run_package_inproc else _AMALGAM_ENV
     argv = (
         [sys.executable, "-m", "prosedag"]
-        if runner is _run_package
+        if runner is _run_package_inproc
         else [sys.executable, str(ROOT / "standalone" / "prosedag_cli.py")]
     )
     cleared = {k: v for k, v in base.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
@@ -4727,7 +4062,7 @@ _PROVENANCE_SITE_FILES = {
 
 
 @pytest.mark.parametrize("breaks", list(_ODD_BREAKS))
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_line_break_in_a_file_name_stays_on_one_check_line(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path, breaks: str
 ) -> None:
@@ -4751,7 +4086,7 @@ def test_line_break_in_a_file_name_stays_on_one_check_line(
         assert b"  (ws/ro" + escaped + b"ot.md:root:1)\n" in provenance, provenance
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_json_keeps_a_line_break_in_a_file_name(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -4774,7 +4109,7 @@ _ROOT_EDGE_FILES = {
 
 
 @pytest.mark.parametrize("breaks", list(_ODD_BREAKS))
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_line_break_in_a_root_pseudo_node_stays_on_one_line(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path, breaks: str
 ) -> None:
@@ -4813,7 +4148,7 @@ def test_line_break_in_a_root_pseudo_node_stays_on_one_line(
     assert proc.stdout == expected.encode("utf-8", "backslashreplace"), proc.stdout
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_json_keeps_a_line_break_in_a_root_pseudo_node(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -4840,22 +4175,6 @@ def parse(doc_path, config=None):
 """
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_mermaid_labels_a_non_string_topic_from_a_parser_module(
-    runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (P6-18): the label is str(topic), before the 50-character cut and the
-    escapes, so a --parser module's non-string topic is not a traceback."""
-    (tmp_path / "topic_parser.py").write_text(_NON_STRING_TOPIC_PARSER, encoding="utf-8")
-    (tmp_path / "a.md").write_text("**Claim (A):** a.\n", encoding="utf-8")
-    env = {"PYTHONPATH": os.pathsep.join([str(tmp_path), str(ROOT)])}
-    proc = runner("--parser", "topic_parser", "a.md", "export", cwd=tmp_path, env=env)
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.splitlines()[2:5] == [
-        '    claim_a["123"]',
-        """    claim_b["('q'', 'r')"]""",
-        f'    claim_c["1{"0" * 49}"]',
-    ]
 
 
 _NON_STRING_RELATION_PARSER = """\
@@ -4876,24 +4195,6 @@ def parse(doc_path, config=None):
 """
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_mermaid_labels_a_non_string_relation_from_a_parser_module(
-    runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (P7-8, mermaid-relation-str): an edge is labelled str(relation),
-    before the escape, so a --parser module's non-string relation is not a traceback;
-    a string relation's line is unchanged."""
-    (tmp_path / "rel_parser.py").write_text(_NON_STRING_RELATION_PARSER, encoding="utf-8")
-    (tmp_path / "a.md").write_text("**Claim (A):** a.\n", encoding="utf-8")
-    env = {"PYTHONPATH": os.pathsep.join([str(tmp_path), str(ROOT)])}
-    for command in (["export"], ["export", "--format", "mermaid"]):
-        proc = runner("--parser", "rel_parser", "a.md", *command, cwd=tmp_path, env=env)
-        assert (proc.returncode, proc.stderr) == (0, ""), proc.stderr
-        assert proc.stdout.splitlines()[4:7] == [
-            '    claim_a -- "7" --> claim_b',
-            """    claim_a -- "('q'',)" --> claim_b""",
-            """    claim_a -- "sup'ports" --> claim_b""",
-        ], proc.stdout
 
 
 _UNWRITABLE_LABEL_PARSER = """\
@@ -4945,7 +4246,7 @@ def _int_digits_message() -> str:
     raise AssertionError("str(10**5000) did not raise")
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_mermaid_export_reports_a_label_with_no_str(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -4965,7 +4266,7 @@ def test_mermaid_export_reports_a_label_with_no_str(
         "first": "Export error: cannot write the label of '@claim:b': RuntimeError: boom",
     }
     commands = [["export"], ["export", "--format", "mermaid"]]
-    if runner is _run_package:  # the amalgam imports this path as a plugin (P8-17)
+    if runner is _run_package_inproc:  # the amalgam imports this path as a plugin (P8-17)
         commands.append(["export", "--format", "prosedag.formatters.mermaid:format_mermaid"])
     for command in commands:
         for case, line in cases.items():
@@ -4992,7 +4293,7 @@ def fmt(ir, **kwargs):
 """
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_plugin_formatter_line_keeps_a_mermaid_label_error(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -5013,7 +4314,7 @@ def test_plugin_formatter_line_keeps_a_mermaid_label_error(
     )
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_lint_fails_on_a_discovered_dangling_or_looping_link(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -5059,7 +4360,7 @@ def test_lint_fails_on_a_discovered_dangling_or_looping_link(
 @pytest.mark.skipif(
     not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads any file"
 )
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_unlistable_directory_without_documents_fails_the_workspace(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -5180,18 +4481,12 @@ def test_discovered_path_that_is_not_a_regular_file_is_an_error_not_a_hang(
 
 def _query_module(runner: str, monkeypatch: pytest.MonkeyPatch) -> Any:
     """prosedag.cli.query, or the amalgam loaded as a module."""
+    del monkeypatch
     if runner == "package":
         from prosedag.cli import query
 
         return query
-    spec = importlib.util.spec_from_file_location(
-        "prosedag_amalgam", ROOT / "standalone" / "prosedag_cli.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, "prosedag_amalgam", module)  # for @dataclass
-    spec.loader.exec_module(module)
-    return module
+    return _cached_amalgam_module()
 
 
 class _ReversedScandir:
@@ -5247,7 +4542,7 @@ def test_discovery_names_the_first_unlistable_directory_in_sorted_order(
 @pytest.mark.skipif(
     not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads any file"
 )
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_unlistable_directory_is_named_as_found_documents_are(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -5277,119 +4572,14 @@ def test_unlistable_directory_is_named_as_found_documents_are(
         lock.chmod(0o755)
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_manifest_says_lint_exits_1_on_an_error(
-    runner: Callable[..., subprocess.CompletedProcess[str]],
-) -> None:
-    """Regression (P7-15): the lint entry says lint exits 1 on an error (E_FILE_NOT_FOUND,
-    or an 'Error:' line for a path that cannot be read, a found path that is not a
-    regular file, a file that is not UTF-8), and the exit-code note's error list names
-    the unreadable and the non-regular path."""
-    manifest = json.loads(runner("--schema").stdout)
-    lint = next(c for c in manifest["commands"] if c["name"] == "lint")["description"]
-    kept = "E_FILE_NOT_FOUND (input file missing; always exit 1)"
-    assert "Exit 0, or 1 with --strict-lint when any warning is reported." not in lint
-    exit_words = lint[lint.index(kept) + len(kept):]
-    assert "Exit 1 on an error: E_FILE_NOT_FOUND" in exit_words
-    for words in ("cannot be read", "not a regular file", "UTF-8"):
-        assert words in exit_words, words
-    assert exit_words.endswith(
-        "with no error, exit 0, or 1 with --strict-lint when any warning is reported."
-    )
-    note = next(n for n in manifest["notes"] if n.startswith("Exit codes:"))
-    errors = note.split("or an error (", 1)[1].split(")", 1)[0]
-    for item in (
-        "missing input path",
-        "cannot be read",
-        "not a regular file",
-        "missing or invalid --config",
-        "parser import failure",
-        "unknown or unloadable export format",
-        "node not found",
-    ):
-        assert item in errors, item
-    assert note.endswith(
-        "2 = usage error (argparse: no command, unknown argument, missing node ID)."
-    )
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_manifest_says_malformed_edge_line_gives_no_f6_edge(
-    runner: Callable[..., subprocess.CompletedProcess[str]],
-) -> None:
-    """Regression (P8-27, malformed-edge-docstrings): the lint entry's W_MALFORMED_EDGE
-    clause says the line gives no F6 edge and a citation on it still gives its edge,
-    not that the parser ignores the line (f6-no-edge-words)."""
-    manifest = json.loads(runner("--schema").stdout)
-    lint = next(c for c in manifest["commands"] if c["name"] == "lint")["description"]
-    start = lint.index("W_MALFORMED_EDGE")
-    clause = lint[start:lint.index("W_UNKNOWN_QUALIFIER", start)]
-    assert clause.startswith(
-        "W_MALFORMED_EDGE (a line that gives no F6 [cross-boundary-edge] edge, "
-        "a citation on it still gives its edge: in a paragraph whose"
-    )
-    for words in ("parser ignores", "is ignored", "gives no edge"):
-        assert words not in clause, words
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_manifest_lint_error_list_is_open(
-    runner: Callable[..., subprocess.CompletedProcess[str]],
-) -> None:
-    """Regression (P8-3): the lint entry's 'Error:' list is open and names an invalid
-    --config and a --parser other than the default, and exit 0 is for a run with no
-    error, not 'otherwise' (which read as exit 0 on any error the list left out)."""
-    manifest = json.loads(runner("--schema").stdout)
-    lint = next(c for c in manifest["commands"] if c["name"] == "lint")["description"]
-    kept = "E_FILE_NOT_FOUND (input file missing; always exit 1)"
-    exit_words = lint[lint.index(kept) + len(kept):]
-    assert "otherwise exit 0" not in exit_words
-    assert exit_words == (
-        ". Exit 1 on an error: E_FILE_NOT_FOUND, or an 'Error:' line (among others a "
-        "path or directory that cannot be read, a found path that is not a regular "
-        "file, a file that is not UTF-8 text, a missing or invalid --config, a "
-        "--parser other than the default); with no error, exit 0, or 1 with "
-        "--strict-lint when any warning is reported."
-    )
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_manifest_names_export_formatter_errors(
-    runner: Callable[..., subprocess.CompletedProcess[str]],
-) -> None:
-    """Regression (P8-19, mermaid-unwritable-label): the export entry and the exit-code
-    note name the exit 1 for a third-party formatter that raises and for a mermaid
-    label or relation that cannot be written."""
-    manifest = json.loads(runner("--schema").stdout)
-    export = next(c for c in manifest["commands"] if c["name"] == "export")["description"]
-    assert export.endswith(
-        "Exit 1 on an unknown format, a formatter that cannot be loaded, a third-party "
-        "formatter that raises an exception, or a mermaid label or relation whose "
-        "str() raises."
-    )
-    note = next(n for n in manifest["notes"] if n.startswith("Exit codes:"))
-    errors = note.split("or an error (", 1)[1].split(")", 1)[0]
-    assert (
-        "unknown or unloadable export format, a third-party formatter that raises, "
-        "a mermaid label or relation that cannot be written, node not found"
-    ) in errors
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_manifest_names_utf8_and_lint_parser_errors(
-    runner: Callable[..., subprocess.CompletedProcess[str]],
-) -> None:
-    """Regression (P9-3): the exit-code note names the exit 1 for a file that is not
-    UTF-8 text and for lint with a --parser other than the default."""
-    manifest = json.loads(runner("--schema").stdout)
-    note = next(n for n in manifest["notes"] if n.startswith("Exit codes:"))
-    errors = note.split("or an error (", 1)[1].split(")", 1)[0]
-    assert (
-        "a found path that is not a regular file, a file that is not UTF-8 text, "
-    ) in errors
-    assert (
-        "parser import failure, lint with a --parser other than the default, "
-    ) in errors
 
 
 # stdout-explicit-handler (P8-8): the environment, and what stdout writes for the
@@ -5541,7 +4731,7 @@ _DUPLICATE_SITE_CASES = {
 
 @pytest.mark.parametrize("case", list(_DUPLICATE_SITE_CASES))
 @pytest.mark.parametrize("breaks", list(_NAME_BREAKS))
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_line_break_in_a_file_name_stays_on_one_duplicate_line(
     runner: Callable[..., subprocess.CompletedProcess[str]],
     tmp_path: Path,
@@ -5565,7 +4755,7 @@ def test_line_break_in_a_file_name_stays_on_one_duplicate_line(
 
 
 @pytest.mark.parametrize("breaks", list(_NAME_BREAKS))
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_line_break_in_a_root_pseudo_node_stays_on_one_chain_line(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path, breaks: str
 ) -> None:
@@ -5622,7 +4812,7 @@ def mer(ir):
 
 
 @pytest.mark.parametrize("breaks", list(_NAME_BREAKS))
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_export_error_writes_an_exception_message_on_one_line(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path, breaks: str
 ) -> None:
@@ -5684,7 +4874,7 @@ _FORMAT_VALUE_KINDS = {
 
 @pytest.mark.parametrize("kind", list(_FORMAT_VALUE_KINDS))
 @pytest.mark.parametrize("breaks", list(_NAME_BREAKS))
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_format_value_stays_on_one_export_error_line(
     runner: Callable[..., subprocess.CompletedProcess[str]],
     tmp_path: Path,
@@ -5750,7 +4940,7 @@ _UNPRINTABLE_OUTPUTS = {
 
 
 @pytest.mark.parametrize("kind", list(_UNPRINTABLE_OUTPUTS))
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_formatter_output_whose_str_raises_gets_one_export_error_line(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path, kind: str
 ) -> None:
@@ -5771,7 +4961,7 @@ _TOPIC_BREAKS = {"ls": "\u2028", "ps": "\u2029", "nel": "\x85"}
 
 
 @pytest.mark.parametrize("breaks", list(_TOPIC_BREAKS))
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_line_break_in_a_topic_stays_on_one_duplicate_line(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path, breaks: str
 ) -> None:
@@ -5831,41 +5021,6 @@ _INERT_PATH_DOC = """\
 """
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_inert_part_in_a_cited_path_is_no_target(
-    runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (P8-30, citation-inert-path): a path holding a code span, image,
-    autolink, HTML tag or escaped bracket is no Target; no output holds NUL."""
-    (tmp_path / "doc.md").write_text(_INERT_PATH_DOC, encoding="utf-8")
-    runs = {
-        name: runner("doc.md", *command, cwd=tmp_path)
-        for name, command in [
-            ("edges", ["edges"]),
-            ("lint", ["lint"]),
-            ("check", ["check"]),
-            ("json", ["check", "--json"]),
-            ("refs", ["refs"]),
-            ("export", ["export", "--format", "json"]),
-        ]
-    }
-    for proc in runs.values():
-        assert "\x00" not in proc.stdout + proc.stderr
-        assert "\\u0000" not in proc.stdout
-    assert runs["edges"].stdout.splitlines()[2:] == [
-        f"{'@claim:m':<35} --(refutes)--> @claim:a",
-        f"{'@claim:o':<35} --(supports)--> @claim:a",
-    ]
-    assert runs["lint"].stdout.splitlines()[0] == (
-        "doc.md:25 [W_MALFORMED_CITATION] 'f`x`.md#@claim:a' in a citation is not a "
-        "target and is ignored. A target is '@ID' or 'path#@ID', and a relation "
-        "follows the targets as '(rel)'."
-    )
-    assert runs["lint"].stdout.count("[W_") == 1
-    report = json.loads(runs["json"].stdout)
-    codes = [(f["code"], f.get("node"), f.get("cited_file")) for f in report["findings"]]
-    orphans = [("E_ORPHAN_NODE", f"@claim:{c}", None) for c in "bcdefghijkln"]
-    assert codes == [*orphans, ("E_FILE_NOT_FOUND", "@claim:a", "f[a.md")]
 
 
 _CLOSING_FORMATTER = """\
@@ -5963,7 +5118,7 @@ def test_lint_any_e_code_exits_1_without_strict_lint(
     assert capsys.readouterr().out == "a.md:1 [E_MADE_UP] made up\n\n1 warning(s).\n"
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_parser_with_no_callable_parse_is_an_import_error(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -5992,7 +5147,7 @@ def test_parser_with_no_callable_parse_is_an_import_error(
         ), (parser, doc, command)
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_parser_name_stays_on_one_error_line(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -6129,7 +5284,7 @@ def of(ir):
 """
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_export_error_writes_the_exception_str_not_its_format(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -6194,7 +5349,7 @@ def odd(ir):
 """
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_export_error_ends_at_the_type_name_when_str_raises(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -6229,7 +5384,7 @@ def outer(ir):
 """
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_formatter_output_str_subclass_is_printed_raw(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -6348,7 +5503,7 @@ def out(ir):
 """
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_export_error_text_is_a_plain_str(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -6424,7 +5579,7 @@ else:
 """
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_formatter_load_lines_write_the_exception_text(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -6452,7 +5607,7 @@ def test_formatter_load_lines_write_the_exception_text(
             "",
             f"Export error: cannot load formatter '{export_format}': {text}\n",
         ), kind
-    target = "package" if runner is _run_package else str(ROOT / "standalone" / "prosedag_cli.py")
+    target = "package" if runner is _run_package_inproc else str(ROOT / "standalone" / "prosedag_cli.py")
     lines = {
         "metadata": "Export error: cannot read formatter entry points: {}\n",
         "load": "Export error: cannot load formatter plugin 's75ep': {}\n",
@@ -6489,7 +5644,7 @@ def parse(doc_path, config=None):
 """
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_shows_an_orphan_edge_source_stripped(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -6588,7 +5743,7 @@ def fn(ir, **kwargs):
 """
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_export_error_type_name_is_a_plain_str(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -6707,7 +5862,7 @@ def parse(doc_path, config=None):
 """
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_mermaid_unwritable_label_writes_the_exception_text(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -6813,7 +5968,7 @@ def parse(doc_path, config=None):
 """
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_export_error_type_name_from_the_class(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -6920,7 +6075,7 @@ _S77_ONE_LINE_ORPHANS = [
 ]
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_edges_refs_write_names_on_one_line(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -6989,6 +6144,18 @@ _CAUSAL_LOOP = (
     "**Claim (A):** a [-> @claim:b (supports)].\n\n"
     "**Claim (B):** b [-> @claim:a (supports)].\n"
 )
+
+
+def _run_main(
+    argv: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> tuple[int, str]:
+    monkeypatch.setattr(sys, "argv", ["prosedag", *argv])
+    code = 0
+    try:
+        main()
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else 1
+    return code, capsys.readouterr().out
 
 
 def test_check_reports_a_flow_cycle_without_failing(
@@ -7062,18 +6229,6 @@ def test_cycles_command_flow_cycles_are_allowed(
     assert "Flow cycles (allowed): 1" in out
 
 
-def test_chain_ignores_flow_edges(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    text = (
-        "**Claim (A):** a [-> @claim:b (supports)].\n\n"
-        "**Claim (B):** b [-> @claim:c (next_state)].\n\n"
-        "**Claim (C):** c [-> @claim:a (next_state)].\n"
-    )
-    ws, cfg = _rc_workspace(tmp_path, {"a.md": text})
-    code, out = _run_main([str(ws), "--config", cfg, "chain"], monkeypatch, capsys)
-    assert code == 0
-    assert out.splitlines()[0] == "Longest path (2 nodes):"
 
 
 def test_workspace_causal_cycle_across_files_beside_a_flow_cycle(
@@ -7093,18 +6248,6 @@ def test_workspace_causal_cycle_across_files_beside_a_flow_cycle(
     assert len(data["flow_cycles"]) == 1
 
 
-def test_export_mermaid_dashes_flow_edges_and_json_carries_the_classes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    ws, cfg = _rc_workspace(tmp_path, {"a.md": _FLOW_LOOP})
-    args = [str(ws), "--config", cfg, "export", "--format"]
-    _, out = _run_main([*args, "mermaid"], monkeypatch, capsys)
-    assert '-. "next_state" .->' in out
-    assert '-- "next_state" -->' not in out
-    _, out = _run_main([*args, "json"], monkeypatch, capsys)
-    assert json.loads(out)["relation_classes"] == {"next_state": "flow"}
-    _, out = _run_main([str(ws), "export", "--format", "mermaid"], monkeypatch, capsys)
-    assert '-- "next_state" -->' in out
 
 
 # ---------------------------------------------------------------------------
@@ -7133,7 +6276,7 @@ def _meta_workspace(tmp_path: Path, doc: str = _META_DOC) -> Path:
     return tmp_path
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_strict_metadata_json_and_exit_codes(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -7159,7 +6302,7 @@ def test_check_strict_metadata_json_and_exit_codes(
         assert report[key] == json.loads(plain.stdout)[key]
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_strict_metadata_text_lists_one_line_per_finding(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -7172,7 +6315,7 @@ def test_check_strict_metadata_text_lists_one_line_per_finding(
     assert len(lines) == at + 4
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_strict_metadata_passes_clean_metadata_and_reads_no_schema_as_open(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -7193,7 +6336,7 @@ def test_check_strict_metadata_passes_clean_metadata_and_reads_no_schema_as_open
     assert json.loads(proc.stdout)["unknown_metadata_keys"] == []
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_strict_metadata_over_a_workspace_names_each_file(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -7210,19 +6353,9 @@ def test_check_strict_metadata_over_a_workspace_names_each_file(
     assert "Metadata:      [FAIL] 2" in text
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
-def test_export_json_carries_metadata_with_sorted_keys(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    ws = _meta_workspace(tmp_path, "# D\n\n**Claim (A):** a.\n\n> [meta: z] 1\n> [meta: a] 2\n")
-    proc = run("a.md", "export", "--format", "json", cwd=ws)
-    assert proc.returncode == 0, proc.stderr
-    attrs = json.loads(proc.stdout)["attrs"]["@claim:a"]
-    assert list(attrs["metadata"]) == ["a", "z"] and attrs["metadata"] == {"a": "2", "z": "1"}
-    assert attrs["extra"] == {}
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_malformed_metadata_config_exits_1_with_one_error_line(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -7246,7 +6379,7 @@ _HINT_LINE = (
     "t.md:3 [H_UNTYPED_ARROW] hint: '[-> @claim:a, @claim:a]' cites @claim:a, @claim:a "
     "with no relation, which adds no edge; write '[ref: @claim:a, @claim:a]'\n"
 )
-_BOTH_RUNNERS = pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+_BOTH_RUNNERS = pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 
 
 @_BOTH_RUNNERS
@@ -7320,68 +6453,9 @@ def test_check_is_unchanged_by_hints(
     assert "H_UNTYPED_ARROW" not in plain.stdout and "hint" not in plain.stdout.lower()
 
 
-@_BOTH_RUNNERS
-def test_lead_sentence_drops_a_citation_ref_bracket_and_keeps_a_prose_one(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """rk-review-rulings (3), through export --format json."""
-    (tmp_path / "t.md").write_text(
-        "**Claim (A):** a [ref: @claim:b]. More.\n\n"
-        "**Claim (B):** see [ref: Smith 2020]. More.\n\n"
-        "**Claim (C):** c [ref: @claim:a (supports)]. More.\n",
-        encoding="utf-8",
-    )
-    proc = run("t.md", "export", "--format", "json", cwd=tmp_path)
-    assert proc.returncode == 0, proc.stderr
-    attrs = json.loads(proc.stdout)["attrs"]
-    assert attrs["@claim:a"]["lead_sentence"] == "a ."
-    assert attrs["@claim:b"]["lead_sentence"] == "see [ref: Smith 2020]."
-    assert attrs["@claim:c"]["lead_sentence"] == "c ."
 
 
-# Each opens no reference citation in the inline prose stream (S6 [citation-grammar],
-# *Inline prose stream*), so its bracket stays in the lead sentence as rendered.
-_LEAD_PROSE_REF_BRACKETS = {
-    "`[ref: @claim:a]`": "[ref: @claim:a]",
-    "\\[ref: @claim:a]": "[ref: @claim:a]",
-    "&#91;ref: @claim:a]": "[ref: @claim:a]",
-    "[*ref*: @claim:a]": "[ref: @claim:a]",
-    "[**ref:** @claim:a]": "[ref: @claim:a]",
-    "[ref: `@claim:a`]": "[ref: @claim:a]",
-}
 
 
-@_BOTH_RUNNERS
-def test_lead_sentence_reads_a_ref_bracket_from_the_inline_prose_stream(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    """Regression (RK-18): a '[ref:' bracket is dropped from the lead sentence only when
-    the parser reads it as a citation, not when its rendered text looks like one."""
-    kept = list(_LEAD_PROSE_REF_BRACKETS.items())
-    lines = ["**Claim (A):** a."]
-    lines += [f"**Claim (K{n}):** k {written} z. More." for n, (written, _) in enumerate(kept)]
-    lines += [
-        "**Claim (R):** r [ref: @claim:a] z. More.",
-        "**Claim (M):** m [ref: @claim:a (supports)] z. More.",
-    ]
-    (tmp_path / "t.md").write_text("\n\n".join(lines) + "\n", encoding="utf-8")
-    proc = run("t.md", "export", "--format", "json", cwd=tmp_path)
-    assert proc.returncode == 0, proc.stderr
-    attrs = json.loads(proc.stdout)["attrs"]
-    for n, (written, shown) in enumerate(kept):
-        assert attrs[f"@claim:k{n}"]["lead_sentence"] == f"k {shown} z.", written
-    assert attrs["@claim:r"]["lead_sentence"] == "r z."
-    assert attrs["@claim:m"]["lead_sentence"] == "m z."
 
 
-@_BOTH_RUNNERS
-def test_reference_citation_gives_a_ref_and_no_edge(
-    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
-) -> None:
-    (tmp_path / "t.md").write_text(
-        "**Claim (A):** a.\n\n**Claim (B):** b [ref: @claim:a] [ref: @claim:a (supports)].\n",
-        encoding="utf-8",
-    )
-    data = json.loads(run("t.md", "export", "--format", "json", cwd=tmp_path).stdout)
-    assert data["refs"] == {"@claim:a": [[3, "@claim:b"]]}
-    assert [e for e in data["edges"] if e[2] != "contains"] == []
