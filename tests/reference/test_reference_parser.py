@@ -51,10 +51,6 @@ def _conformance() -> dict[str, Any]:
     return data
 
 
-def spec_inputs() -> list[Input]:
-    return [(f"spec:{e['id']}", e["files"], e["config"]) for e in _conformance()["examples"]]
-
-
 def _sample_config(stem: str) -> Any:
     for name in (f"{stem}_config.json", f"{stem.split('_')[0]}_config.json"):
         path = SAMPLES / name
@@ -101,8 +97,7 @@ def product(files: dict[str, str], config: Any) -> dict[str, Any]:
                  workspace=len(files) > 1 or "example.md" not in files,
                  config=config, expected={})
     with tempfile.TemporaryDirectory() as tmp:
-        got = product_runner.run_example(ex, "package", Path(tmp))
-    got.pop("lint", None)
+        got = product_runner.run_example(ex, "package", Path(tmp), include_lint=False)
     return harness.normalise(got)
 
 
@@ -163,13 +158,16 @@ def test_reference_reproduces_the_expected_block(example: dict[str, Any]) -> Non
 # 2. The reference against the product
 # ---------------------------------------------------------------------------
 
-_INPUTS = spec_inputs() + sample_inputs() + corpus_inputs()
+# Spec examples are already proven equal by transitivity: test_spec_conformance.py
+# asserts product == expected and test_reference_reproduces_the_expected_block asserts
+# reference == expected. Differential checks here cover samples and the corpus slice.
+_INPUTS = sample_inputs() + corpus_inputs()
 
 
 def test_inputs_are_present_and_unique() -> None:
     ids = [i[0] for i in _INPUTS]
     assert len(ids) == len(set(ids)), "duplicate input IDs"
-    for prefix in ("spec:", "samples:", "corpus:"):
+    for prefix in ("samples:", "corpus:"):
         assert any(i.startswith(prefix) for i in ids), f"no {prefix} inputs"
 
 

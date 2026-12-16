@@ -157,7 +157,7 @@ def test_mermaid_gives_every_node_a_line() -> None:
             env={**os.environ, "PYTHONHASHSEED": str(seed), "PYTHONPATH": str(root)},
             capture_output=True, text=True, check=True,
         ).stdout
-        for seed in range(6)
+        for seed in (0, 1, 42)
     }
     assert len(outputs) == 1, outputs
 

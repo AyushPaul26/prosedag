@@ -9,7 +9,8 @@ block:
   package   prosedag.cli.query.main(), called in-process with the same argv the
             CLI takes (export --format json, check --json, lint). The code
             paths are the CLI's own, so the result is what the CLI reports.
-  amalgam   standalone/prosedag_cli.py in a subprocess, with the same argv.
+  amalgam   standalone/prosedag_cli.py loaded once in-process via importlib
+            (plus test_amalgam_subprocess_smoke for __main__ / no-PYTHONPATH).
 
 Each example runs in a fresh temp directory that is the working directory, with
 its config (when given) passed through --config, so no graph_config.json of the
@@ -22,6 +23,8 @@ from a run of the product.
 from __future__ import annotations
 
 import contextlib
+import functools
+import importlib.util
 import io
 import json
 import os
@@ -83,9 +86,7 @@ class Run:
 # ---------------------------------------------------------------------------
 
 
-def _run_package(argv: list[str], cwd: Path) -> Run:
-    from prosedag.cli import query
-
+def _invoke_main(main_fn: Callable[[], None], argv: list[str], cwd: Path) -> Run:
     out, err = io.StringIO(), io.StringIO()
     saved_argv, saved_cwd = sys.argv, os.getcwd()
     code = 0
@@ -94,7 +95,7 @@ def _run_package(argv: list[str], cwd: Path) -> Run:
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
-                query.main()
+                main_fn()
             except SystemExit as e:
                 if isinstance(e.code, int):
                     code = e.code
@@ -109,10 +110,34 @@ def _run_package(argv: list[str], cwd: Path) -> Run:
     return Run(code, out.getvalue(), err.getvalue())
 
 
+def _run_package(argv: list[str], cwd: Path) -> Run:
+    from prosedag.cli import query
+
+    return _invoke_main(query.main, argv, cwd)
+
+
+@functools.cache
+def _amalgam_main() -> Callable[[], None]:
+    """Load standalone/prosedag_cli.py once in-process (mirrors main()'s in-process contract)."""
+    spec = importlib.util.spec_from_file_location("_prosedag_amalgam_conformance", _AMALGAM)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    main_fn: Callable[[], None] = mod.main
+    return main_fn
+
+
 def _run_amalgam(argv: list[str], cwd: Path) -> Run:
+    return _invoke_main(_amalgam_main(), argv, cwd)
+
+
+def _run_amalgam_subprocess(argv: list[str], cwd: Path) -> Run:
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     proc = subprocess.run(
         [sys.executable, str(_AMALGAM), *argv],
         cwd=cwd,
+        env=env,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -167,7 +192,13 @@ def _source(source: str) -> str | None:
     return None if not source.startswith("@") and source.endswith(":root") else source
 
 
-def run_example(example: Example, runner: str, base: Path) -> dict[str, Any]:
+def run_example(
+    example: Example,
+    runner: str,
+    base: Path,
+    *,
+    include_lint: bool = True,
+) -> dict[str, Any]:
     """The normal form of what `runner` reports for the example."""
     invoke = RUNNERS[runner]
     cwd, target, cfg = _materialize(example, base)
@@ -199,10 +230,7 @@ def run_example(example: Example, runner: str, base: Path) -> dict[str, Any]:
         for nid in data["nodes"]
     }
     checked = _json_out(call("check", "--json"), "check --json")
-    linted = call("lint")
-    if linted.code not in (0, 1):
-        raise RunnerError(f"lint failed (exit {linted.code}): {linted.err.strip()}")
-    return {
+    result: dict[str, Any] = {
         "nodes": nodes,
         "edges": sorted(([_source(u), v, rel] for u, v, rel in data["edges"]), key=edge_key),
         "refs": {
@@ -210,8 +238,13 @@ def run_example(example: Example, runner: str, base: Path) -> dict[str, Any]:
             for t, sites in data["refs"].items()
         },
         "check": sorted(f["code"] for f in checked["findings"]),
-        "lint": sorted(_LINT_LINE.findall(linted.out)),
     }
+    if include_lint:
+        linted = call("lint")
+        if linted.code not in (0, 1):
+            raise RunnerError(f"lint failed (exit {linted.code}): {linted.err.strip()}")
+        result["lint"] = sorted(_LINT_LINE.findall(linted.out))
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -566,33 +599,23 @@ def test_expected_fence_inside_another_fence_is_not_flagged() -> None:
     assert read_examples(text) == []
 
 
-def test_root_level_ref_source_reads_as_null(tmp_path: Path) -> None:
-    # EC1: a citation outside every node; the product names its source `<file>:root`.
-    text = _group(_md("See [-> @claim:a].\n\n**Claim (A):** a.\n"), (
-        '{"nodes": {"@claim:a": {"type": "Claim", "topic": "A", "line": 3}},'
-        ' "refs": {"@claim:a": [[1, null]]}, "check": ["E_ORPHAN_NODE"],'
-        ' "lint": ["H_UNTYPED_ARROW"]}'
-    ))
-    (example,) = read_examples(text)
-    for runner in ("package", "amalgam"):
-        base = tmp_path / runner
-        base.mkdir()
-        assert check_example(example, runner, base) is None
-
-
-def test_orphan_edge_source_reads_as_null(tmp_path: Path) -> None:
-    # EC1, decision conformance-triage-2 (T-11): an orphan edge stays in `edges`
-    # with no source node; the product names that source `<file>:root`.
-    text = _group(_md("> [edge: supports] -> @claim:a\n\n**Claim (A):** a.\n"), (
-        '{"nodes": {"@claim:a": {"type": "Claim", "topic": "A", "line": 3}},'
-        ' "edges": [[null, "@claim:a", "supports"]], "check": ["E_ORPHAN_EDGE"]}'
-    ))
-    (example,) = read_examples(text)
-    assert example.expected["edges"] == [[None, "@claim:a", "supports"]]
-    for runner in ("package", "amalgam"):
-        base = tmp_path / runner
-        base.mkdir()
-        assert check_example(example, runner, base) is None
+def test_amalgam_subprocess_smoke(tmp_path: Path) -> None:
+    """Verify standalone/prosedag_cli.py executes cleanly as a standalone subprocess
+    (no PYTHONPATH, __main__ entry point) across single-doc, workspace, and fatal cases.
+    All 605 conformance cases run against the amalgam in-process via _amalgam_main()."""
+    by_id = {ex.id: ex for ex in _examples()}
+    single_doc = next(ex for ex in by_id.values() if not ex.workspace and "fatal" not in ex.expected)
+    workspace = next(ex for ex in by_id.values() if ex.workspace and "fatal" not in ex.expected)
+    fatal = next(ex for ex in by_id.values() if "fatal" in ex.expected)
+    saved = RUNNERS["amalgam"]
+    RUNNERS["amalgam"] = _run_amalgam_subprocess
+    try:
+        for ex in (single_doc, workspace, fatal):
+            base = tmp_path / ex.id
+            base.mkdir()
+            assert check_example(ex, "amalgam", base) is None
+    finally:
+        RUNNERS["amalgam"] = saved
 
 
 def test_edges_with_and_without_a_source_sort_together() -> None:

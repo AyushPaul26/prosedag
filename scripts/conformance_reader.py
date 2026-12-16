@@ -82,11 +82,6 @@ class Example:
 # ---------------------------------------------------------------------------
 
 
-def scan_fences(text: str) -> list[Fence]:
-    """Every top-level fence, with the rule heading it sits under."""
-    return _scan(text)[0]
-
-
 def _scan(text: str) -> tuple[list[Fence], list[tuple[int, str]]]:
     """Every top-level fence, and every rule heading as (line, slug)."""
     headings: list[tuple[int, str]] = []

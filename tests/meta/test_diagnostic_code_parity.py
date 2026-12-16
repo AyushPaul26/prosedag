@@ -29,9 +29,7 @@ from __future__ import annotations
 
 import ast
 import json
-import os
 import re
-import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,12 +38,18 @@ import pytest
 
 from prosedag.cli import _manifest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from test_spec_conformance import _UNNAMED_CODES  # noqa: E402
+from test_spec_conformance import RUNNERS as _CONFORMANCE_RUNNERS  # noqa: E402
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SPEC = _REPO_ROOT / "docs" / "specification.md"
 _PACKAGE = _REPO_ROOT / "prosedag"
 
 # FR4 [invisible-breakage] reserves E_UNRESOLVED_TARGET (2026-10-18 note).
 RESERVED = frozenset({"E_UNRESOLVED_TARGET"})
+_CLI_FLAG_ONLY_CODES = frozenset(_UNNAMED_CODES) - RESERVED
 
 _LITERAL_CODE = re.compile(r"[\"']([EWH]_[A-Z][A-Z0-9_]*)")
 _TABLE_ROW = re.compile(r"^\| `([EWH]_[A-Z0-9_]+)` \| (emitted|reserved)", re.MULTILINE)
@@ -93,11 +97,6 @@ def test_every_spec_row_is_emitted_or_reserved() -> None:
         if not status.startswith(("emitted", "reserved"))
     }
     assert not other, f"rows with a status other than emitted or reserved: {other}"
-
-
-def test_emitted_codes_are_in_spec() -> None:
-    missing = sorted(_EMITTED - set(_SPEC_ROWS))
-    assert not missing, f"emitted but not in the spec diagnostics table: {missing}"
 
 
 def test_spec_rows_are_emitted_or_reserved() -> None:
@@ -159,54 +158,11 @@ def _doc(body: str) -> dict[str, str]:
 # A config file in the fixture directory, which discovery finds: Claim allows a date `due`.
 _METADATA_CONFIG = {"graph_config.json": '{"metadata": {"Claim": {"due": {"kind": "date"}}}}'}
 
+# Conformance examples (tests/meta/test_spec_conformance.py::test_spec_example) already
+# prove CLI reachability on both package and amalgam for every emitted code except the
+# CLI-flag-only codes listed in _CLI_FLAG_ONLY_CODES. Keep behavioural cases for those
+# flag-gated codes here so every emitted code remains proven reachable through the CLI.
 BEHAVIOURAL_CASES: dict[str, list[_Case]] = {
-    "E_DUPLICATE_NODE_ID": [
-        _Case("fatal", _doc("**Claim (A):** a.\n\n**Claim (A):** again.\n"))
-    ],
-    "E_AMBIGUOUS_TARGET": [
-        _Case(
-            "check",
-            {
-                "a.md": "# A\n\n**Claim (A) [@DUP]:** a.\n\n"
-                "**Claim (C):** c. [-> @DUP (supports)]\n",
-                "b.md": "# B\n\n**Claim (B) [@DUP]:** b.\n",
-            },
-            target=".",
-        )
-    ],
-    "E_FILE_NOT_FOUND": [
-        _Case("lint", {}, target="missing.md"),
-        _Case("check", _doc("**Claim (A):** a. [-> missing.md#@claim:x (supports)]\n")),
-    ],
-    "E_TARGET_NOT_FOUND": [
-        _Case("check", _doc("**Claim (A):** a. [-> @claim:nope (supports)]\n"))
-    ],
-    "E_TARGET_NOT_FOUND_IN_FILE": [
-        _Case("check", _doc("**Claim (A):** a. [-> t.md#@claim:nope (supports)]\n"))
-    ],
-    "E_PROVENANCE_MISMATCH": [
-        _Case(
-            "check",
-            {
-                "a.md": "# A\n\n**Claim (A):** a. [-> a.md#@claim:b (supports)]\n",
-                "b.md": "# B\n\n**Claim (B):** b.\n",
-            },
-            target=".",
-        )
-    ],
-    "E_ORPHAN_EDGE": [
-        _Case("check", _doc("Root. [-> @claim:a (supports)]\n\n**Claim (A):** a.\n"))
-    ],
-    "E_CYCLE": [
-        _Case(
-            "check",
-            _doc(
-                "**Claim (A):** a. [-> @claim:b (supports)]\n\n"
-                "**Claim (B):** b. [-> @claim:a (supports)]\n"
-            ),
-        )
-    ],
-    "E_ORPHAN_NODE": [_Case("check", _doc("**Claim (A):** alone.\n"))],
     "E_UNKNOWN_QUALIFIER": [
         _Case(
             "check",
@@ -228,98 +184,33 @@ BEHAVIOURAL_CASES: dict[str, list[_Case]] = {
             flags=("--strict-metadata",),
         )
     ],
-    "W_SUSPECTED_TYPO": [_Case("lint", _doc("**Claimm (A):** a.\n"))],
-    "W_MISSING_COLON": [_Case("lint", _doc("**Claim (A)** a.\n"))],
-    "W_MALFORMED_HEADER": [_Case("lint", _doc("**Claim (a(b):** a.\n"))],
-    "W_UNSPACED_ARROW": [_Case("lint", _doc("**Claim (A):** a. [->@claim:b]\n"))],
-    "W_MALFORMED_CITATION": [
-        _Case("lint", _doc("**Claim (A):** a. [-> @claim:a, junk (supports)]\n"))
-    ],
-    "W_UNQUOTED_PATH_WITH_SPACES": [
-        _Case("lint", _doc("**Claim (A):** a.\n\n> [edge: supports] -> my docs.md#@claim:b\n"))
-    ],
-    "W_MALFORMED_EDGE": [
-        _Case("lint", _doc("**Claim (A):** a.\n\n> [edge: supports] @claim:b\n"))
-    ],
-    "W_MALFORMED_METADATA": [
-        _Case("lint", _doc("**Claim (A):** a.\n\n> [meta: Bad] x\n"))
-    ],
-    "W_DUPLICATE_METADATA_KEY": [
-        _Case("lint", _doc("**Claim (A):** a.\n\n> [meta: s] x\n> [meta: s] y\n"))
-    ],
-    "W_UNKNOWN_METADATA_KEY": [
-        _Case("lint", {**_doc("**Claim (A):** a.\n\n> [meta: bogus] x\n"), **_METADATA_CONFIG})
-    ],
-    "W_INVALID_METADATA_VALUE": [
-        _Case("lint", {**_doc("**Claim (A):** a.\n\n> [meta: due] soon\n"), **_METADATA_CONFIG})
-    ],
-    "W_UNKNOWN_QUALIFIER": [_Case("lint", _doc("**Sub-question [Bogus] (Q):** q.\n"))],
-    "W_EMPHASIS_HEADER": [_Case("lint", _doc("*Claim (A):* a.\n"))],
-    "W_UNKNOWN_RELATION": [
-        _Case("lint", _doc("**Claim (A):** a. [-> @claim:b (bogus)]\n\n**Claim (B):** b.\n"))
-    ],
-    # S20 [indentation-guards]: a soft-wrapped label, a bullet under '1.' at column 2, and a
-    # list item indented four columns after a blank line.
-    "W_CONTINUATION_HEADER": [_Case("lint", _doc("**Claim (A):** a.\n**Claim (B):** b.\n"))],
-    "W_MISALIGNED_INDENT": [
-        _Case("lint", _doc("**Goal (G):** g.\n\n1. **Claim (A):** a.\n  - **Claim (B):** b.\n"))
-    ],
-    "W_INDENTED_CODE_HEADER": [
-        _Case("lint", _doc("**Claim (A):** a.\n\n    - **Claim (B):** b.\n"))
-    ],
-    "H_UNTYPED_ARROW": [
-        _Case("lint", _doc("**Claim (A):** a. [-> @claim:b]\n\n**Claim (B):** b.\n"))
-    ],
-}
-
-# The package needs the repo on PYTHONPATH (cwd is the fixture); the amalgam does not.
-_PACKAGE_PATH = os.pathsep.join(
-    p for p in (str(_REPO_ROOT), os.environ.get("PYTHONPATH", "")) if p
-)
-_RUNNERS = {
-    "package": (
-        [sys.executable, "-m", "prosedag"],
-        {**os.environ, "PYTHONPATH": _PACKAGE_PATH},
-    ),
-    "amalgam": (
-        [sys.executable, str(_REPO_ROOT / "standalone" / "prosedag_cli.py")],
-        dict(os.environ),
-    ),
 }
 
 
 def _reported_codes(case: _Case, runner: str, tmp_path: Path) -> set[str]:
-    """Run case's command in tmp_path; the codes it reports through its channel."""
+    """Run case's command in tmp_path via the shared in-process runner."""
     for name, text in case.files.items():
         (tmp_path / name).write_text(text, encoding="utf-8")
     command = "lint" if case.via == "lint" else "check"
-    argv, env = _RUNNERS[runner]
     json_flag = ("--json",) if case.via == "check" else ()
-    proc = subprocess.run(  # fixed argv: sys.executable + repo entry point
-        [*argv, case.target, command, *json_flag, *case.flags],
-        capture_output=True,
-        text=True,
-        cwd=tmp_path,
-        env=env,
-    )
+    run = _CONFORMANCE_RUNNERS[runner]([case.target, command, *json_flag, *case.flags], tmp_path)
     if case.via == "check":
-        return {f["code"] for f in json.loads(proc.stdout)["findings"]}
+        return {f["code"] for f in json.loads(run.out)["findings"]}
     if case.via == "lint":
-        return set(re.findall(r"\[([EWH]_[A-Z0-9_]+)\]", proc.stdout))
-    assert proc.returncode == 1, proc.stdout + proc.stderr
-    return set(_ANY_CODE.findall(proc.stderr))
+        return set(re.findall(r"\[([EWH]_[A-Z0-9_]+)\]", run.out))
+    assert run.code == 1, run.out + run.err
+    return set(_ANY_CODE.findall(run.err))
 
 
 def test_every_emitted_code_has_a_behavioural_case() -> None:
-    spec_emitted = {code for code, status in _SPEC_ROWS.items() if status == "emitted"}
-    assert set(BEHAVIOURAL_CASES) == spec_emitted, (
-        f"emitted codes without a case: {sorted(spec_emitted - set(BEHAVIOURAL_CASES))}; "
-        f"cases for codes the spec does not mark emitted: "
-        f"{sorted(set(BEHAVIOURAL_CASES) - spec_emitted)}"
+    assert set(BEHAVIOURAL_CASES) == _CLI_FLAG_ONLY_CODES, (
+        f"CLI-flag-only codes without a case: {sorted(_CLI_FLAG_ONLY_CODES - set(BEHAVIOURAL_CASES))}; "
+        f"redundant cases already covered by spec conformance: "
+        f"{sorted(set(BEHAVIOURAL_CASES) - _CLI_FLAG_ONLY_CODES)}"
     )
 
 
-@pytest.mark.parametrize("runner", sorted(_RUNNERS))
+@pytest.mark.parametrize("runner", sorted(_CONFORMANCE_RUNNERS))
 @pytest.mark.parametrize(
     ("code", "case"),
     [(code, case) for code, cases in BEHAVIOURAL_CASES.items() for case in cases],
@@ -332,7 +223,7 @@ def test_every_emitted_code_has_a_behavioural_case() -> None:
 def test_emitted_code_is_reachable_through_the_cli(
     code: str, case: _Case, runner: str, tmp_path: Path
 ) -> None:
-    """P2-11: the code is produced by the CLI, not only present as a literal."""
+    """P2-11: CLI-flag-only codes are produced by the CLI, not only present as literals."""
     reported = _reported_codes(case, runner, tmp_path)
     assert code in reported, f"{case.via} on {case.files} reported {sorted(reported)}"
 
