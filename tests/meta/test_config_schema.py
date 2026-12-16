@@ -6,7 +6,7 @@ S11 [config-contract]: a config file carries the keys in
 R7 [boundary-validation]: a qualifier or a containment parent / child that is
 not a configured type is an incoherent config, and it fails silently.
 
-Scope: prosedag/parsers/*.json (packaged) and samples/*config.json.
+Scope: prosedag/parsers/*.json (packaged) and samples/**/*config.json.
 
 Not asserted (needs a decision, see local_docs/archived/pass1/naming_and_spec_cleanup.md Part D T5):
 whether containment relations must also appear in `relations`.
@@ -33,7 +33,7 @@ def _packaged() -> list[Path]:
 
 
 def _sample_configs() -> list[Path]:
-    return sorted(_SAMPLES.glob("*config.json"))
+    return sorted(_SAMPLES.rglob("*config.json"))
 
 
 def _all_configs() -> list[Path]:

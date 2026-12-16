@@ -1,6 +1,6 @@
 ---
 title: ASIL-D Safety Case — Electric Power Steering (EPS)
-config: samples/safety_config.json
+config: samples/safety_case_config.json
 ---
 
 # EPS Uncommanded Steering Torque Safety Case
@@ -39,13 +39,13 @@ uncommanded torque exceeding 3.0 Nm per ISO 26262 Part 4.
 
 ```bash
 # Structural audit: ensures zero orphan claims and valid GSN topology
-prosedag samples/safety_case.md --config samples/safety_config.json check
+prosedag samples/safety_case.md --config samples/safety_case_config.json check
 # === Audit (7 nodes, 6 edges) ===
 # Cycles:        [PASS] 0
 # Orphans:       [PASS] 0
 # Citations:     [INFO] 5 sites, 5 resolved (refs --json lists each)
 
 # Assurance trace: downstream verification path from empirical test log to top-level safety goal
-prosedag samples/safety_case.md --config samples/safety_config.json descendants @evidence:hil-fault-injection-log
+prosedag samples/safety_case.md --config samples/safety_case_config.json descendants @evidence:hil-fault-injection-log
 # Descendants of @evidence:hil-fault-injection-log: ['@claim:dual-channel-plausibility', '@goal:zero-uncommanded-torque', '@strategy:sensor-actuator-decoupling']
 ```
