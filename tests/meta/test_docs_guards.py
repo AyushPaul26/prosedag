@@ -22,8 +22,8 @@ not read are examples, not an exhaustive list.
 - A shell block (bash, sh, shell, console) is read one command at a time: each
   command of a line, split at ;, &, |, &&, ||, |& and a subshell's parentheses,
   is read on its own. A command runs proseDAG when, after any NAME=value
-  assignments, it starts with `prosedag`, a path to dag_query.py, or `python`
-  or `python3` (any path) followed by `-m prosedag` or a path to dag_query.py.
+  assignments, it starts with `prosedag`, a path to prosedag_cli.py, or `python`
+  or `python3` (any path) followed by `-m prosedag` or a path to prosedag_cli.py.
   Each such command parses against a parser built from the manifest and names
   existing samples/ paths, the file's for a file-qualified node argument; a
   proseDAG line with an
@@ -173,7 +173,7 @@ _CONTINUING_OPERATORS = frozenset({"|", "|&", "&&", "||"})
 # The blanks that end a line. One after a backslash is escaped: an argument, not a blank.
 _LINE_END_BLANKS = re.compile(r"(?<!\\)\s+$")
 _ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
-_AMALGAM = re.compile(r"(?:.*/)?dag_query\.py")
+_AMALGAM = re.compile(r"(?:.*/)?prosedag_cli\.py")
 _PYTHON = re.compile(r"(?:.*/)?python3?")
 _SPEC_HISTORY = "\n## Appendix: Decision history"
 # The start of a rule, in an ebnf block or a code span: CitationWs ::= [\s]*
@@ -993,7 +993,7 @@ def test_canary_cli_problem_fires() -> None:
         "prosedag samples/argument.md no_such_command\n"
         "prosedag samples/argument.md check --no-such-flag\n"
         "prosedag samples/argument.md edges --strict-lint\n"
-        "python scripts/dag_query.py samples/no_such_sample.md check\n"
+        "python standalone/prosedag_cli.py samples/no_such_sample.md check\n"
         "prosedag --schema bogus\n"
         "```\n"
         "```text\nprosedag doc.md bogus\n```\n"
@@ -1008,10 +1008,10 @@ def _fails(block: str) -> bool:
 
 
 def test_canary_cli_guard_reads_every_shell_start() -> None:
-    for start in ("$ prosedag", "./scripts/dag_query.py", "scripts/dag_query.py", "dag_query.py",
-                  "python3 scripts/dag_query.py", "python ./scripts/dag_query.py",
-                  ".venv/bin/python scripts/dag_query.py", "python -m prosedag", "python3 -m prosedag",
-                  "PYTHONHASHSEED=0 prosedag", "PYTHONHASHSEED=0 python scripts/dag_query.py",
+    for start in ("$ prosedag", "./standalone/prosedag_cli.py", "standalone/prosedag_cli.py", "prosedag_cli.py",
+                  "python3 standalone/prosedag_cli.py", "python ./standalone/prosedag_cli.py",
+                  ".venv/bin/python standalone/prosedag_cli.py", "python -m prosedag", "python3 -m prosedag",
+                  "PYTHONHASHSEED=0 prosedag", "PYTHONHASHSEED=0 python standalone/prosedag_cli.py",
                   "$ PYTHONHASHSEED=0 python -m prosedag", "A=1 B=2 prosedag"):
         assert _fails(f"```bash\n{start} samples/argument.md no_such\n```\n"), start
         assert not _fails(f"```bash\n{start} samples/argument.md check\n```\n"), start
@@ -1039,7 +1039,7 @@ def test_canary_cli_guard_reads_each_command_of_a_line() -> None:
 
 
 def test_canary_cli_guard_skips_other_commands() -> None:
-    for line in ("ls prosedag/", "python -m pytest tests/ -q", "pip install prosedag", "cat scripts/dag_query.py",
+    for line in ("ls prosedag/", "python -m pytest tests/ -q", "pip install prosedag", "cat standalone/prosedag_cli.py",
                  "python scripts/build_amalgam.py --verify", "echo prosedag samples/argument.md no_such",
                  "git add prosedag/ir.py", "# prosedag samples/argument.md no_such", "echo don't",
                  'echo "unbalanced', 'echo "a; prosedag samples/argument.md no_such'):
@@ -1077,7 +1077,7 @@ def test_canary_cli_guard_checks_the_file_of_a_qualified_argument() -> None:
     node = "samples/workspace/auth_service.md#@requirement:key-rotation"
     for line in (f"prosedag samples/workspace ancestors {node}", f"prosedag samples/workspace descendants {node}",
                  f"prosedag samples/workspace ancestors ./{node}",
-                 f"python scripts/dag_query.py samples/workspace ancestors {node}",
+                 f"python standalone/prosedag_cli.py samples/workspace ancestors {node}",
                  "prosedag samples/argument.md ancestors @claim:a#b  # a comment"):
         assert not _fails(f"```bash\n{line}\n```\n"), line
     for line in (f"prosedag samples/workspace ancestors {node} --no-such", f"prosedag samples/workspace no_such {node}",
@@ -1215,14 +1215,14 @@ def test_canary_guards_read_a_fence_left_open_at_the_end() -> None:
 def test_canary_tree_problem_fires() -> None:
     section = (
         "## File layout\n\n```\nprosedag/\n  ir.py      the IR\n  cli/\n    query.py\n"
-        "    zz_missing.py\n  parsers/\n    graph_config.json\nscripts/\n  dag_query.py\n```\n\n"
+        "    zz_missing.py\n  parsers/\n    graph_config.json\nstandalone/\n  prosedag_cli.py\n```\n\n"
         "**Dependency directions**\n\n```\nprosedag/engine.py\n```\n"
     )
     problems = _tree_problems(section, _REPO_ROOT)
     assert "does not exist: prosedag/cli/zz_missing.py" in problems
     assert "not in the tree: prosedag/engine.py" in problems
     assert "not in the tree: prosedag/ir.py" not in problems
-    assert not any("graph_config" in p or "dag_query" in p for p in problems)
+    assert not any("graph_config" in p or "prosedag_cli.py" in p for p in problems)
 
 
 def test_canary_cli_table_fires() -> None:

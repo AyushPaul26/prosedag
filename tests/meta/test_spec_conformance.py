@@ -9,7 +9,7 @@ block:
   package   prosedag.cli.query.main(), called in-process with the same argv the
             CLI takes (export --format json, check --json, lint). The code
             paths are the CLI's own, so the result is what the CLI reports.
-  amalgam   scripts/dag_query.py in a subprocess, with the same argv.
+  amalgam   standalone/prosedag_cli.py in a subprocess, with the same argv.
 
 Each example runs in a fresh temp directory that is the working directory, with
 its config (when given) passed through --config, so no graph_config.json of the
@@ -62,7 +62,7 @@ from conformance_reader import (  # noqa: E402
 
 _SPEC = _REPO_ROOT / "docs" / "specification.md"
 _FOLDER = _REPO_ROOT / "docs" / "conformance"
-_AMALGAM = _REPO_ROOT / "scripts" / "dag_query.py"
+_AMALGAM = _REPO_ROOT / "standalone" / "prosedag_cli.py"
 _FATAL = re.compile(r"^(E_[A-Z0-9_]+):", re.MULTILINE)
 _LINT_LINE = re.compile(r"^.*:\d+ \[([EWH]_[A-Z0-9_]+)\] ", re.MULTILINE)
 

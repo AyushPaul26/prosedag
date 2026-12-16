@@ -282,7 +282,7 @@ _RUNNERS = {
         {**os.environ, "PYTHONPATH": _PACKAGE_PATH},
     ),
     "amalgam": (
-        [sys.executable, str(_REPO_ROOT / "scripts" / "dag_query.py")],
+        [sys.executable, str(_REPO_ROOT / "standalone" / "prosedag_cli.py")],
         dict(os.environ),
     ),
 }

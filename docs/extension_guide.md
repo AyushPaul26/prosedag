@@ -111,14 +111,14 @@ The module must be importable from the working directory. The engine and CLI are
 
 ## Single-file variant
 
-`scripts/dag_query.py` is a standalone version of the full stack. Every layer — IR, config, parser, linter, engine, formatters, manifest, CLI — is concatenated into one file with no internal imports.
+`standalone/prosedag_cli.py` is a standalone version of the full stack. Every layer — IR, config, parser, linter, engine, formatters, manifest, CLI — is concatenated into one file with no internal imports.
 
 Use it when package structure is inconvenient: online AI code runners, quick CI scripts, or environments where only a single file can be pasted.
 
 ```bash
-python scripts/dag_query.py document.md check
-python scripts/dag_query.py document.md chain
-python scripts/dag_query.py document.md export --format mermaid
+python standalone/prosedag_cli.py document.md check
+python standalone/prosedag_cli.py document.md chain
+python standalone/prosedag_cli.py document.md export --format mermaid
 ```
 
 Requires only `markdown-it-py`. No `pip install -e .`, no `__init__.py`, no relative imports.

@@ -8,7 +8,7 @@ How to configure proseDAG for your own document vocabulary and start running gra
 
 ```bash
 pip install "markdown-it-py>=3.0"
-python scripts/dag_query.py samples/argument.md check   # confirm it works
+python standalone/prosedag_cli.py samples/argument.md check   # confirm it works
 ```
 
 **Package** (recommended for repeated use):
