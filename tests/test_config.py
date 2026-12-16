@@ -18,9 +18,7 @@ from _cli_helpers import (
     _empty_parser_run,
     _one_error_line,
     _parity_setup,
-    _run_amalgam,
     _run_amalgam_inproc,
-    _run_package,
     _run_package_inproc,
 )
 
@@ -84,8 +82,8 @@ def test_config_branch_decides_strict_qualifiers(
     """The parity matrix can only catch a wrong branch if branches disagree."""
     argv, cwd = _parity_setup(tmp_path, "user-qualifier", branch)
     for result in (
-        _run_package(*argv, "check", "--strict-qualifiers", cwd=cwd),
-        _run_amalgam(*argv, "check", "--strict-qualifiers", cwd=cwd),
+        _run_package_inproc(*argv, "check", "--strict-qualifiers", cwd=cwd),
+        _run_amalgam_inproc(*argv, "check", "--strict-qualifiers", cwd=cwd),
     ):
         assert result.returncode == expected, result.stdout + result.stderr
 
@@ -111,8 +109,8 @@ def test_missing_config_checked_before_dispatch(
         doc.write_text("# A\n\n**Claim (A):** a.\n", encoding="utf-8")
     missing = str(tmp_path / "missing.json")
     for result in (
-        _run_package(str(doc), "--config", missing, *argv),
-        _run_amalgam(str(doc), "--config", missing, *argv),
+        _run_package_inproc(str(doc), "--config", missing, *argv),
+        _run_amalgam_inproc(str(doc), "--config", missing, *argv),
     ):
         assert result.returncode == 1
         assert result.stdout == ""
@@ -134,8 +132,8 @@ def test_explicit_config_error_exits_nonzero(
     argv, cwd = _parity_setup(tmp_path, "unknown-qualifier", branch)
     expected = message.format(path=argv[argv.index("--config") + 1])
     for result in (
-        _run_package(*argv, *command, cwd=cwd),
-        _run_amalgam(*argv, *command, cwd=cwd),
+        _run_package_inproc(*argv, *command, cwd=cwd),
+        _run_amalgam_inproc(*argv, *command, cwd=cwd),
     ):
         assert result.returncode == 1, result.stdout + result.stderr
         assert result.stdout == ""
@@ -168,8 +166,8 @@ def test_explicit_config_error_every_command_and_layout(
         config.write_text('{"types": ', encoding="utf-8")
     path = {"directory": str(tmp_path), "empty": ""}.get(branch, str(config))
     for result in (
-        _run_package(str(doc), "--config", path, *command),
-        _run_amalgam(str(doc), "--config", path, *command),
+        _run_package_inproc(str(doc), "--config", path, *command),
+        _run_amalgam_inproc(str(doc), "--config", path, *command),
     ):
         assert result.returncode == 1, result.stdout + result.stderr
         assert result.stdout == ""
@@ -316,8 +314,8 @@ def test_config_with_bad_shape_exits_1(
     if layout == "file":
         doc = doc / "a.md"
     for result in (
-        _run_package(str(doc), "--config", str(config), *command),
-        _run_amalgam(str(doc), "--config", str(config), *command),
+        _run_package_inproc(str(doc), "--config", str(config), *command),
+        _run_amalgam_inproc(str(doc), "--config", str(config), *command),
     ):
         assert result.returncode == 1, result.stdout + result.stderr
         assert result.stdout == ""
@@ -341,14 +339,14 @@ def test_lint_validates_config_with_no_files(name: str, tmp_path: Path) -> None:
         config.write_text(text, encoding="utf-8")
         expected = f"Error: invalid config file '{config}': {message}\n"
     for result in (
-        _run_package(str(empty), "--config", str(config), "lint"),
-        _run_amalgam(str(empty), "--config", str(config), "lint"),
+        _run_package_inproc(str(empty), "--config", str(config), "lint"),
+        _run_amalgam_inproc(str(empty), "--config", str(config), "lint"),
     ):
         assert result.returncode == 1, result.stdout + result.stderr
         assert result.stdout == ""
         assert result.stderr.startswith(expected), result.stderr
     # Must hold: without --config an empty directory lints clean.
-    for result in (_run_package(str(empty), "lint"), _run_amalgam(str(empty), "lint")):
+    for result in (_run_package_inproc(str(empty), "lint"), _run_amalgam_inproc(str(empty), "lint")):
         assert (result.returncode, result.stdout) == (0, "0 warnings.\n")
 
 
@@ -367,8 +365,8 @@ def test_undecodable_config_is_a_config_error(name: str, tmp_path: Path) -> None
     config = tmp_path / "big.json"
     config.write_text(_UNDECODABLE_CONFIGS[name], encoding="utf-8")
     for result in (
-        _run_package(str(doc), "--config", str(config), "check"),
-        _run_amalgam(str(doc), "--config", str(config), "check"),
+        _run_package_inproc(str(doc), "--config", str(config), "check"),
+        _run_amalgam_inproc(str(doc), "--config", str(config), "check"),
     ):
         assert result.returncode == 1, result.stdout + result.stderr
         assert result.stdout == ""
@@ -378,8 +376,8 @@ def test_undecodable_config_is_a_config_error(name: str, tmp_path: Path) -> None
         _UNDECODABLE_CONFIGS[name], encoding="utf-8"
     )
     for result in (
-        _run_package("a.md", "check", cwd=tmp_path),
-        _run_amalgam("a.md", "check", cwd=tmp_path),
+        _run_package_inproc("a.md", "check", cwd=tmp_path),
+        _run_amalgam_inproc("a.md", "check", cwd=tmp_path),
     ):
         assert result.returncode == 0, result.stdout + result.stderr
         assert result.stderr.startswith("Warning: graph_config.json: "), result.stderr

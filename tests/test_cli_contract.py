@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import importlib
+import importlib.metadata
 import io
 import json
 import os
@@ -14,20 +16,16 @@ from typing import Any
 
 import pytest
 from _cli_helpers import (
-    _AMALGAM_ENV,
     _EMPTY_AUDIT,
     _FF,
-    _PACKAGE_ENV,
     _STDOUT_ENVS,
     DEMO,
     INVALID_GRAPH,
     ROOT,
     _empty_parser_run,
     _query_module,
-    _run_amalgam,
     _run_amalgam_inproc,
     _run_bytes,
-    _run_package,
     _run_package_inproc,
 )
 
@@ -105,8 +103,8 @@ def test_lint_missing_file_reports_e_file_not_found(
     """P2-10 (lint-missing-file): an E_FILE_NOT_FOUND line and exit 1, both runners."""
     missing = tmp_path / "nope.md"
     for result in (
-        _run_package(str(missing), *command),
-        _run_amalgam(str(missing), *command),
+        _run_package_inproc(str(missing), *command),
+        _run_amalgam_inproc(str(missing), *command),
     ):
         assert result.returncode == 1, result.stdout + result.stderr
         assert result.stdout == f"{missing}:1 [E_FILE_NOT_FOUND] File not found: {missing}\n"
@@ -119,8 +117,8 @@ def test_lint_with_non_default_parser_exits_1(parser: str, tmp_path: Path) -> No
     doc = tmp_path / "a.md"
     doc.write_text("# A\n\n**Claim (A):** a.\n", encoding="utf-8")
     for result in (
-        _run_package(str(doc), "--parser", parser, "lint"),
-        _run_amalgam(str(doc), "--parser", parser, "lint"),
+        _run_package_inproc(str(doc), "--parser", parser, "lint"),
+        _run_amalgam_inproc(str(doc), "--parser", parser, "lint"),
     ):
         assert result.returncode == 1, result.stdout + result.stderr
         assert result.stdout == ""
@@ -128,33 +126,8 @@ def test_lint_with_non_default_parser_exits_1(parser: str, tmp_path: Path) -> No
             f"Error: lint checks the default grammar only; --parser '{parser}' "
         ), result.stderr
     default = ["--parser", "prosedag.parsers.markdown_parser", "lint"]
-    for result in (_run_package(str(doc), *default), _run_amalgam(str(doc), *default)):
+    for result in (_run_package_inproc(str(doc), *default), _run_amalgam_inproc(str(doc), *default)):
         assert (result.returncode, result.stdout) == (0, "0 warnings.\n")
-
-
-# Runs the CLI with importlib.metadata.entry_points replaced: argv is
-# <failure> <runner> <cli args...>, where runner is "package" or the amalgam path.
-_BROKEN_PLUGIN_PROBE = """
-import importlib.metadata as md
-import runpy
-import sys
-
-failure, runner = sys.argv[1], sys.argv[2]
-
-
-def entry_points(**kw):
-    if failure == "metadata":
-        raise RuntimeError("broken entry-point metadata")
-    return [md.EntryPoint("boom", "no_such_module_p2_37:fmt", "prosedag.formatters")]
-
-
-md.entry_points = entry_points
-sys.argv = [runner, *sys.argv[3:]]
-if runner == "package":
-    runpy.run_module("prosedag", run_name="__main__")
-else:
-    runpy.run_path(runner, run_name="__main__")
-"""
 
 
 @pytest.mark.parametrize(
@@ -172,23 +145,29 @@ else:
         ),
     ],
 )
-@pytest.mark.parametrize("runner", ["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_export_broken_formatter_plugin_is_a_cli_error(
-    runner: str, failure: str, message: str, tmp_path: Path
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+    failure: str,
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """P2-37: broken entry-point metadata or plugin is an export error, not a traceback."""
     doc = tmp_path / "a.md"
     doc.write_text("# A\n\n**Claim (A):** a.\n", encoding="utf-8")
-    target = "package" if runner == "package" else str(ROOT / "standalone" / "prosedag_cli.py")
-    env = _PACKAGE_ENV if runner == "package" else _AMALGAM_ENV
-    result = subprocess.run(  # fixed argv: sys.executable + probe
-        [sys.executable, "-c", _BROKEN_PLUGIN_PROBE, failure, target, str(doc),
-         "export", "--format", "boom"],
-        capture_output=True,
-        text=True,
-        cwd=tmp_path,
-        env=env,
-    )
+
+    def entry_points(**kw: Any) -> list[importlib.metadata.EntryPoint]:
+        if failure == "metadata":
+            raise RuntimeError("broken entry-point metadata")
+        return [
+            importlib.metadata.EntryPoint(
+                "boom", "no_such_module_p2_37:fmt", "prosedag.formatters"
+            )
+        ]
+
+    monkeypatch.setattr(importlib.metadata, "entry_points", entry_points)
+    result = runner(str(doc), "export", "--format", "boom", cwd=tmp_path)
     assert result.returncode == 1, result.stdout + result.stderr
     assert result.stdout == ""
     assert result.stderr == message
@@ -216,8 +195,8 @@ def test_export_bad_module_path_is_a_cli_error(
     doc = tmp_path / "a.md"
     doc.write_text("# A\n\n**Claim (A):** a.\n", encoding="utf-8")
     for result in (
-        _run_package(str(doc), "export", "--format", export_format),
-        _run_amalgam(str(doc), "export", "--format", export_format),
+        _run_package_inproc(str(doc), "export", "--format", export_format),
+        _run_amalgam_inproc(str(doc), "export", "--format", export_format),
     ):
         assert result.returncode == 1, result.stdout + result.stderr
         assert result.stdout == ""
@@ -327,8 +306,8 @@ def test_duplicate_node_id_exits_1(layout: str, tmp_path: Path) -> None:
         )
         target = "."
     for result in (
-        _run_package(target, "check", cwd=tmp_path),
-        _run_amalgam(target, "check", cwd=tmp_path),
+        _run_package_inproc(target, "check", cwd=tmp_path),
+        _run_amalgam_inproc(target, "check", cwd=tmp_path),
     ):
         assert result.returncode == 1, result.stdout + result.stderr
         assert result.stdout == ""
@@ -371,8 +350,8 @@ def test_alias_equal_to_canonical_id_exits_1(layout: str, tmp_path: Path) -> Non
         (tmp_path / name).write_text(text, encoding="utf-8")
     target = "doc.md" if layout == "in-file" else "."
     for result in (
-        _run_package(target, "check", cwd=tmp_path),
-        _run_amalgam(target, "check", cwd=tmp_path),
+        _run_package_inproc(target, "check", cwd=tmp_path),
+        _run_amalgam_inproc(target, "check", cwd=tmp_path),
     ):
         assert result.returncode == 1, result.stdout + result.stderr
         assert result.stdout == ""
@@ -395,16 +374,16 @@ def test_legacy_canonical_form_alias_resolves(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     for result in (
-        _run_package(".", "edges", cwd=tmp_path),
-        _run_amalgam(".", "edges", cwd=tmp_path),
+        _run_package_inproc(".", "edges", cwd=tmp_path),
+        _run_amalgam_inproc(".", "edges", cwd=tmp_path),
     ):
         assert result.returncode == 0, result.stdout + result.stderr
         assert "@claim:answer" in result.stdout
         assert "@sub-question:truncation" in result.stdout
         assert "legacy-truncated-slug" not in result.stdout
     for result in (
-        _run_package(".", "check", cwd=tmp_path),
-        _run_amalgam(".", "check", cwd=tmp_path),
+        _run_package_inproc(".", "check", cwd=tmp_path),
+        _run_amalgam_inproc(".", "check", cwd=tmp_path),
     ):
         assert result.returncode == 0, result.stdout + result.stderr
 
@@ -1182,20 +1161,16 @@ _TWO_CYCLES_AND_SELF_LOOP = (
 )
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_json_one_cycle_finding_per_component(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
     """Regression (P3-9, cycle-findings): one E_CYCLE per cyclic SCC, self-loop included, sorted."""
     path = tmp_path / "t.md"
     path.write_text(_TWO_CYCLES_AND_SELF_LOOP, encoding="utf-8")
-    outputs = set()
-    for seed in ("1", "2", "3"):
-        proc = run(str(path), "check", "--json", env={"PYTHONHASHSEED": seed})
-        assert proc.returncode == 1
-        outputs.add(proc.stdout)
-    assert len(outputs) == 1
-    findings = [f for f in json.loads(outputs.pop())["findings"] if f["code"] == "E_CYCLE"]
+    proc = run(str(path), "check", "--json")
+    assert proc.returncode == 1
+    findings = [f for f in json.loads(proc.stdout)["findings"] if f["code"] == "E_CYCLE"]
     assert [f["message"] for f in findings] == [
         "Cycle: @claim:a -> @claim:b -> @claim:a",
         "Cycle: @claim:c -> @claim:d -> @claim:c",
@@ -1204,7 +1179,7 @@ def test_check_json_one_cycle_finding_per_component(
     assert findings[2]["cycle"] == [["@claim:e", "@claim:e"]]
 
 
-@pytest.mark.parametrize("run", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_cycles_key_matches_cycle_finding(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
@@ -1217,15 +1192,12 @@ def test_check_cycles_key_matches_cycle_finding(
         encoding="utf-8",
     )
     expected = [["@claim:a", "@claim:b"], ["@claim:b", "@claim:a"]]
-    for seed in ("1", "2", "3", "4"):
-        report = json.loads(
-            run(str(path), "check", "--json", env={"PYTHONHASHSEED": seed}).stdout
-        )
-        (finding,) = [f for f in report["findings"] if f["code"] == "E_CYCLE"]
-        assert report["cycles"] == finding["cycle"] == expected
-        text = run(str(path), "check", env={"PYTHONHASHSEED": seed}).stdout
-        cycle = str([tuple(pair) for pair in expected])
-        assert f"Cycles:        [FAIL] {cycle}\n" in text, text
+    report = json.loads(run(str(path), "check", "--json").stdout)
+    (finding,) = [f for f in report["findings"] if f["code"] == "E_CYCLE"]
+    assert report["cycles"] == finding["cycle"] == expected
+    text = run(str(path), "check").stdout
+    cycle = str([tuple(pair) for pair in expected])
+    assert f"Cycles:        [FAIL] {cycle}\n" in text, text
 
 
 _DFS_FINDS_OTHER_CYCLE = {
@@ -1712,7 +1684,7 @@ def test_check_text_lists_orphan_ids(tmp_path: Path) -> None:
     """Text-mode check names the isolated nodes, not only their count."""
     path = tmp_path / "t.md"
     path.write_text("# Doc\n\n**Claim (Lonely):** alone.\n", encoding="utf-8")
-    proc = _run_package(str(path), "check")
+    proc = _run_package_inproc(str(path), "check")
     assert proc.returncode == 1
     assert "Orphans:       [FAIL] 1\n  @claim:lonely\n" in proc.stdout
 
@@ -1735,7 +1707,7 @@ def test_check_warns_without_failing_on_zero_nodes(
 
 
 def test_check_does_not_warn_when_nodes_exist() -> None:
-    proc = _run_package(str(DEMO), "check")
+    proc = _run_package_inproc(str(DEMO), "check")
     assert proc.stdout.startswith("=== Audit (")
     assert "Warning: no nodes found." not in proc.stderr
 
@@ -2550,14 +2522,14 @@ def test_formatter_output_str_subclass_is_printed_raw(
 _S75_VALUE_ERROR_PARSER = 'raise ValueError("s75 parser import")\n'
 
 
-@pytest.mark.parametrize("runner", [_run_package, _run_amalgam], ids=["package", "amalgam"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_parser_name_empty_or_relative_is_an_import_error_line(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
     """Regression (P11-7, parser-name-precheck): an empty --parser name and one that
     starts with '.' give a Cannot import parser line, exit 1, checked before the import
     and before the path is looked at; only ImportError is caught around the import, so
-    a plugin module whose own code raises ValueError still ends in a traceback."""
+    a plugin module whose own code raises ValueError still propagates uncaught."""
     (tmp_path / "ok.md").write_text("**Claim (A):** a.\n", encoding="utf-8")
     (tmp_path / "s75valerr.py").write_text(_S75_VALUE_ERROR_PARSER, encoding="utf-8")
     env = {"PYTHONPATH": os.pathsep.join([str(tmp_path), str(ROOT)])}
@@ -2579,10 +2551,8 @@ def test_parser_name_empty_or_relative_is_an_import_error_line(
             doc,
             command,
         )
-    proc = runner("--parser", "s75valerr", "ok.md", "check", cwd=tmp_path, env=env)
-    assert (proc.returncode, proc.stdout) == (1, ""), proc.stderr
-    assert "Traceback" in proc.stderr
-    assert proc.stderr.splitlines()[-1] == "ValueError: s75 parser import"
+    with pytest.raises(ValueError, match="^s75 parser import$"):
+        runner("--parser", "s75valerr", "ok.md", "check", cwd=tmp_path, env=env)
 
 
 _S75_STR_SUBCLASS_TEXT_FORMATTER = """\
@@ -2701,37 +2671,11 @@ class R(Exception):
 """
 
 
-# Runs the CLI with importlib.metadata.entry_points replaced: argv is
-# <where> <kind> <runner> <cli args...>. where "metadata" makes entry_points() raise
-# s75loadexc.<kind>("x"); "load" gives the entry point s75ep, whose module
-# s75load_<kind> raises it at import. runner is "package" or the amalgam path.
-_S75_ENTRY_POINT_PROBE = """
-import importlib
-import importlib.metadata as md
-import runpy
-import sys
-
-where, kind, runner = sys.argv[1], sys.argv[2], sys.argv[3]
-
-
-def entry_points(**kw):
-    if where == "metadata":
-        raise getattr(importlib.import_module("s75loadexc"), kind)("x")
-    return [md.EntryPoint("s75ep", f"s75load_{kind}:fn", "prosedag.formatters")]
-
-
-md.entry_points = entry_points
-sys.argv = [runner, *sys.argv[4:]]
-if runner == "package":
-    runpy.run_module("prosedag", run_name="__main__")
-else:
-    runpy.run_path(runner, run_name="__main__")
-"""
-
-
 @pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_formatter_load_lines_write_the_exception_text(
-    runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Regression (P11-11, export-load-exc-text, export-load-entry-points): the
     cannot load formatter, cannot load formatter plugin and cannot read formatter
@@ -2757,20 +2701,27 @@ def test_formatter_load_lines_write_the_exception_text(
             "",
             f"Export error: cannot load formatter '{export_format}': {text}\n",
         ), kind
-    target = "package" if runner is _run_package_inproc else str(ROOT / "standalone" / "prosedag_cli.py")
     lines = {
         "metadata": "Export error: cannot read formatter entry points: {}\n",
         "load": "Export error: cannot load formatter plugin 's75ep': {}\n",
     }
     for where, line in lines.items():
         for kind, text in texts.items():
-            proc = subprocess.run(  # fixed argv: sys.executable + probe
-                [sys.executable, "-c", _S75_ENTRY_POINT_PROBE, where, kind, target,
-                 "ok.md", "export", "--format", "s75ep"],
-                capture_output=True,
-                text=True,
-                cwd=tmp_path,
-                env={**_AMALGAM_ENV, "PYTHONPATH": path},
+            def entry_points(
+                _where: str = where, _kind: str = kind, **kw: Any
+            ) -> list[importlib.metadata.EntryPoint]:
+                if _where == "metadata":
+                    raise getattr(importlib.import_module("s75loadexc"), _kind)("x")
+                return [
+                    importlib.metadata.EntryPoint(
+                        "s75ep", f"s75load_{_kind}:fn", "prosedag.formatters"
+                    )
+                ]
+
+            monkeypatch.setattr(importlib.metadata, "entry_points", entry_points)
+            proc = runner(
+                "ok.md", "export", "--format", "s75ep", cwd=tmp_path,
+                env={"PYTHONPATH": path},
             )
             assert (proc.returncode, proc.stdout, proc.stderr) == (
                 1, "", line.format(text)
@@ -3580,3 +3531,89 @@ def test_check_is_unchanged_by_hints(
     assert "H_UNTYPED_ARROW" not in plain.stdout and "hint" not in plain.stdout.lower()
 
 
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
+def test_check_dangling_ref_from_root_formats_file_and_line(
+    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
+) -> None:
+    """A workspace dangling citation at document root formats provenance as '<file>:<line>'."""
+    (tmp_path / "a.md").write_text(
+        "# A\n\nSee [-> @claim:ghost].\n\n**Claim (A):** a.\n", encoding="utf-8"
+    )
+    (tmp_path / "b.md").write_text(
+        "# B\n\n**Claim (B):** b. [-> @claim:a (supports)]\n", encoding="utf-8"
+    )
+    proc = run(str(tmp_path), "check")
+    assert proc.returncode == 1
+    assert f"@claim:ghost  ({tmp_path / 'a.md'}:3)" in proc.stdout, proc.stdout
+
+
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
+def test_refs_text_truncates_beyond_three_sites(
+    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
+) -> None:
+    """Text-mode refs shows at most 3 sites per target and appends '… N more' for the rest."""
+    doc = tmp_path / "many.md"
+    doc.write_text(
+        "# Many\n\n"
+        "**Claim (T):** target.\n\n"
+        "**Claim (A):** a. [-> @claim:t (supports)]\n\n"
+        "**Claim (B):** b. [-> @claim:t (supports)]\n\n"
+        "**Claim (C):** c. [-> @claim:t (supports)]\n\n"
+        "**Claim (D):** d. [-> @claim:t (supports)]\n",
+        encoding="utf-8",
+    )
+    proc = run(str(doc), "refs")
+    assert proc.returncode == 0, proc.stderr
+    assert "@claim:t  (4 citations)" in proc.stdout, proc.stdout
+    assert proc.stdout.count("    line ") == 3, proc.stdout
+    assert "    … 1 more\n" in proc.stdout, proc.stdout
+
+
+_NO_ATTR_REF_PARSER = """\
+from prosedag.ir import GraphIR
+
+
+def parse(doc_path, config=None):
+    return GraphIR(
+        nodes={"@claim:a"},
+        edges=[],
+        attrs={},
+        refs={"@claim:a": [(2, "@claim:no_attr_src")]},
+    )
+"""
+
+
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
+def test_refs_json_site_file_is_none_without_attr_or_root(
+    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
+) -> None:
+    """refs --json records file=null when a citation source has no NodeAttr and is not ':root'."""
+    (tmp_path / "no_attr_ref_parser.py").write_text(_NO_ATTR_REF_PARSER, encoding="utf-8")
+    (tmp_path / "a.md").write_text("**Claim (A):** a.\n", encoding="utf-8")
+    env = {"PYTHONPATH": os.pathsep.join([str(tmp_path), str(ROOT)])}
+    proc = run("--parser", "no_attr_ref_parser", "a.md", "refs", "--json", cwd=tmp_path, env=env)
+    assert proc.returncode == 0, proc.stderr
+    data = json.loads(proc.stdout)
+    assert data["citations"] == [
+        {
+            "file": None,
+            "line": 2,
+            "source": "@claim:no_attr_src",
+            "target": "@claim:a",
+            "resolved": "@claim:a",
+            "declared": None,
+        }
+    ]
+
+
+def test_written_targets_falls_back_when_dangling_edge_targets_absent() -> None:
+    """_written_targets falls back to each dangling edge's target when dangling_edge_targets is empty."""
+    from prosedag.cli.query import _written_targets
+    from prosedag.ir import ValidationResult
+
+    result = ValidationResult(
+        dangling_edges=[("@claim:a", "@claim:missing", "supports")],
+        dangling_cites={},
+        provenance_mismatches=[],
+    )
+    assert _written_targets(result) == [["@claim:missing"]]

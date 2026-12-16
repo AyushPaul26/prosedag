@@ -16,7 +16,8 @@ from _cli_helpers import (
     ROOT,
     _parity_setup,
     _run_amalgam,
-    _run_package,
+    _run_amalgam_inproc,
+    _run_package_inproc,
 )
 
 
@@ -313,8 +314,8 @@ def test_amalgam_matches_package(
     branch: str, doc_name: str, command: list[str], tmp_path: Path
 ) -> None:
     argv, cwd = _parity_setup(tmp_path, doc_name, branch)
-    amalgam = _run_amalgam(*argv, *command, cwd=cwd)
-    package = _run_package(*argv, *command, cwd=cwd)
+    amalgam = _run_amalgam_inproc(*argv, *command, cwd=cwd)
+    package = _run_package_inproc(*argv, *command, cwd=cwd)
     assert "Traceback" not in package.stderr, package.stderr
     assert (amalgam.returncode, amalgam.stdout, amalgam.stderr) == (
         package.returncode,
