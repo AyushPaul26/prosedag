@@ -5154,12 +5154,14 @@ def test_discovered_path_that_is_not_a_regular_file_is_an_error_not_a_hang(
             head, base = [sys.executable, "-m", "prosedag"], _PACKAGE_ENV
         else:
             head, base = [sys.executable, str(ROOT / "scripts" / "dag_query.py")], _AMALGAM_ENV
+        bash_env = {k: v for k, v in base.items() if k not in ("BASH_ENV", "ENV")}
+        warn_path = shlex.quote(str(tmp_path / "warn.md"))
         proc = subprocess.run(  # fixed argv: bash -c, the runner's quoted command line
-            [bash, "-c", f"{shlex.join(head)} <(cat warn.md) lint"],
+            [bash, "-c", f"{shlex.join(head)} <(cat {warn_path}) lint"],
             capture_output=True,
             text=True,
             cwd=tmp_path,
-            env=base,
+            env=bash_env,
             timeout=10,
         )
         assert (
