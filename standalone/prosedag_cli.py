@@ -4174,24 +4174,28 @@ class Graph:
         return order
 
     def longest_path(self) -> list[str]:
-        """The longest path of the causal subgraph."""
+        """The longest path of the causal subgraph; [] when it is cyclic or empty.
+
+        Ties go to the lexicographically smallest sequence of node IDs, compared
+        element by element from the start node in plain ``str`` order (as
+        ``sorted()``). The result is a function of the graph alone: it does not
+        depend on node or edge insertion order.
+        """
         order = self.topological_order()
         if not order:
             return []
-        dist: dict[str, int] = {n: 0 for n in self.nodes}
-        prev: dict[str, str | None] = {n: None for n in self.nodes}
-        for u in order:
-            for v in self._causal.get(u, []):
-                if dist[u] + 1 > dist[v]:
-                    dist[v] = dist[u] + 1
-                    prev[v] = u
-        end = max(dist, key=lambda n: dist[n])
-        path: list[str] = []
-        curr: str | None = end
-        while curr is not None:
+        # height[n]: the number of nodes on the longest path that starts at n.
+        height: dict[str, int] = {}
+        for u in reversed(order):
+            height[u] = 1 + max((height[v] for v in self._causal[u]), default=0)
+        # Greedy walk: the smallest ID at each step gives the smallest sequence,
+        # since every step keeps a longest path available.
+        best = max(height.values())
+        curr = min(n for n in height if height[n] == best)
+        path = [curr]
+        while height[curr] > 1:
+            curr = min(v for v in self._causal[curr] if height[v] == height[curr] - 1)
             path.append(curr)
-            curr = prev[curr]
-        path.reverse()
         return path
 
     def ancestors(self, node_id: str) -> set[str]:
@@ -4236,8 +4240,8 @@ def build(ir: GraphIR) -> Graph:
     """
     dag = Graph(_relation_classes(ir))
     bound = bind_targets(ir)  # attrs is optional on ir; bound always has it
-    # ir.nodes is a set: sorted, so vertex order (and with it cycle start and
-    # longest-path tie-breaks) does not depend on the hash seed.
+    # ir.nodes is a set: sorted, so vertex order (and with it the topological
+    # order) does not depend on the hash seed.
     for node_id in sorted(ir.nodes):
         dag.add_node(node_id, bound.attrs.get(node_id))
         dag._declared.add(node_id)
@@ -4602,7 +4606,8 @@ COMMANDS: list[dict[str, Any]] = [
         "name": "chain",
         "description": (
             "Longest path through the causal subgraph (flow edges ignored) in "
-            "topological order. Empty when it is cyclic."
+            "topological order. Among equally long paths, the one whose sequence "
+            "of node IDs is lexicographically smallest. Empty when it is cyclic."
         ),
         "positional_args": [],
         "flags": {},

@@ -65,7 +65,7 @@ prosedag <document|directory> [--config PATH] [--parser MODULE] <command>
 |---|---|
 | `check` | Node/edge counts, cycle check (causal edges; flow cycles are listed as `[INFO]` and never fail), orphan check, dangling edge check, and an informational citation count (`Citations:` line, `citations` key in `--json`; never a failure). Pass a directory for multi-file workspace audit. `--json` for structured output. |
 | `cycles` | DAG acyclicity test on causal edges — exits 1 if a cycle is found; flow cycles are listed as allowed |
-| `chain` | Longest reasoning path over causal edges (nodes in topological order) |
+| `chain` | Longest reasoning path over causal edges (nodes in topological order; ties go to the smallest node-ID sequence) |
 | `edges` | All typed directed edges |
 | `refs [--json]` | Citation index — every `[ref: target]` reference (and every citation, typed or older untyped) with source and line; a target that resolves to no declared node ends in `[unresolved]`, and a row with N sites naming the wrong file or a file not compiled ends in `[N unresolved]`. `--json` lists each site with the declared node its target resolves to |
 | `ancestors <id>` | All nodes that reach `<id>` upstream |

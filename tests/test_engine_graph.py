@@ -478,3 +478,94 @@ def test_topological_order_and_longest_path_on_cyclic_and_empty_graphs() -> None
     empty = build(GraphIR(nodes=set(), edges=[], attrs={}))
     assert empty.topological_order() == []
     assert empty.longest_path() == []
+
+
+# ---------------------------------------------------------------------------
+# longest_path tie-break: the lexicographically smallest node-ID sequence
+# ---------------------------------------------------------------------------
+
+_TIE_CASES: dict[str, tuple[list[tuple[str, str]], list[str]]] = {
+    "diamond": ([("a", "b"), ("a", "c"), ("b", "d"), ("c", "d")], ["a", "b", "d"]),
+    "diamond-bottom-up": ([("d", "c"), ("d", "b"), ("c", "a"), ("b", "a")], ["d", "b", "a"]),
+    "end-tie-z-first": ([("z", "a"), ("b", "c")], ["b", "c"]),
+    "end-tie-b-first": ([("b", "c"), ("z", "a")], ["b", "c"]),
+    "three-way-middle-tie": (
+        [("s", "e"), ("s", "c"), ("s", "b"), ("c", "d"), ("b", "d"), ("e", "d")],
+        ["s", "b", "d"],
+    ),
+    "tie-resolved-at-the-last-node": (
+        [("s", "t"), ("t", "v"), ("t", "u"), ("a", "z")],
+        ["s", "t", "u"],
+    ),
+    "smallest-start-and-successor-off-the-longest-path": (
+        [("a", "z"), ("m", "b"), ("m", "p"), ("p", "r"), ("m", "n"), ("n", "x"), ("p", "q")],
+        ["m", "n", "x"],
+    ),
+    "code-point-order": ([("x", "a"), ("x", "B"), ("a", "y"), ("B", "y")], ["x", "B", "y"]),
+    "duplicate-edges": ([("a", "c"), ("a", "b"), ("a", "c"), ("b", "d"), ("c", "d")], ["a", "b", "d"]),
+}
+
+
+def _graph_in_order(edges: list[tuple[str, str]]):
+    """A graph whose nodes and edges are inserted exactly in the given order."""
+    from prosedag.engine import Graph
+
+    dag = Graph()
+    for u, v in edges:
+        dag.add_edge(u, v, "supports")
+    return dag
+
+
+@pytest.mark.parametrize("case", list(_TIE_CASES))
+def test_longest_path_tie_break_is_the_smallest_id_sequence(case: str) -> None:
+    """Regression (#21): among the longest paths, chain returns the one whose node-ID
+    sequence is lexicographically smallest, whatever the edge insertion order."""
+    edges, expected = _TIE_CASES[case]
+    for ordered in (edges, edges[::-1], sorted(edges, reverse=True)):
+        assert _graph_in_order(ordered).longest_path() == expected, ordered
+    assert _rc_graph([(u, v, "supports") for u, v in edges]).longest_path() == expected
+
+
+def _brute_force_longest_path(nodes: list[str], edges: list[tuple[str, str]]) -> list[str]:
+    succ: dict[str, set[str]] = {n: set() for n in nodes}
+    for u, v in edges:
+        succ[u].add(v)
+    paths: list[list[str]] = []
+
+    def walk(path: list[str]) -> None:
+        paths.append(path)
+        for v in succ[path[-1]]:
+            walk([*path, v])
+
+    for n in nodes:
+        walk([n])
+    longest = max(map(len, paths))
+    return min(p for p in paths if len(p) == longest)
+
+
+def test_longest_path_matches_brute_force_on_random_dags() -> None:
+    """The greedy walk equals the smallest of all longest paths, found by brute force,
+    on small random DAGs with shuffled node and edge insertion order."""
+    import random
+
+    from prosedag.engine import Graph
+
+    rng = random.Random(21)
+    pool = ["a", "b", "c", "d", "B", "a1", "a-b", "z", "@x:1", "@x:10", "@x:2"]
+    for _ in range(200):
+        nodes = rng.sample(pool, rng.randint(1, 7))
+        edges = [
+            (u, v)
+            for i, u in enumerate(nodes)
+            for v in nodes[i + 1 :]
+            if rng.random() < 0.4
+        ]
+        expected = _brute_force_longest_path(nodes, edges)
+        for _ in range(2):
+            rng.shuffle(edges)
+            dag = Graph()
+            for n in rng.sample(nodes, len(nodes)):
+                dag.add_node(n)
+            for u, v in edges:
+                dag.add_edge(u, v, "supports")
+            assert dag.longest_path() == expected, (nodes, edges)

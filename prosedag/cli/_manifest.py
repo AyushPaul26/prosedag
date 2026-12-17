@@ -189,7 +189,8 @@ COMMANDS: list[dict[str, Any]] = [
         "name": "chain",
         "description": (
             "Longest path through the causal subgraph (flow edges ignored) in "
-            "topological order. Empty when it is cyclic."
+            "topological order. Among equally long paths, the one whose sequence "
+            "of node IDs is lexicographically smallest. Empty when it is cyclic."
         ),
         "positional_args": [],
         "flags": {},

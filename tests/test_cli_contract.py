@@ -2044,6 +2044,30 @@ def test_line_break_in_a_root_pseudo_node_stays_on_one_chain_line(
     ).encode()
 
 
+@pytest.mark.parametrize("cites", ["@claim:c, @claim:b", "@claim:b, @claim:c"])
+@pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
+def test_chain_tie_break_is_the_smallest_id_sequence(
+    runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path, cites: str
+) -> None:
+    """Regression (#21): on a diamond, chain prints the path with the smallest node-ID
+    sequence, whatever the order of the targets inside the citation."""
+    (tmp_path / "doc.md").write_text(
+        f"**Claim (A):** a [-> {cites} (supports)].\n\n"
+        "**Claim (B):** b [-> @claim:d (supports)].\n\n"
+        "**Claim (C):** c [-> @claim:d (supports)].\n\n"
+        "**Claim (D):** d.\n",
+        encoding="utf-8",
+    )
+    proc = runner("doc.md", "chain", cwd=tmp_path)
+    assert (proc.returncode, proc.stderr) == (0, ""), proc.stderr
+    assert proc.stdout == (
+        "Longest path (3 nodes):\n"
+        "  1. @claim:a [Claim] — A\n"
+        "  2. @claim:b [Claim] — B\n"
+        "  3. @claim:d [Claim] — D\n"
+    )
+
+
 _BROKEN_MESSAGE_PARSER = """\
 import os
 
