@@ -1400,62 +1400,6 @@ def test_canonical_form_alias_resolves(tmp_path: Path) -> None:
     assert ("@claim:a", "@sub-question:q", "supports") in bind_targets(ir).edges
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-_ROOT_SOURCE_DOCS = {
-    "f6-after-closed-item": "- **Claim (A):** a.\n\n> [edge: supports] -> @claim:x\n",
-    "citation-after-closed-item": "- **Claim (A):** a.\n\nRoot prose [-> @claim:x (supports)]\n",
-    "citation-in-undeclared-sibling": "- **Claim (A):** a.\n- plain [-> @claim:x (supports)]\n",
-    "heading-in-own-item": "- **Goal (P):** p.\n  ## Notes\n  Cites [-> @claim:x (supports)]\n",
-    "heading-in-nested-item": (
-        "- **Goal (P):** p.\n  - **Claim (A):** a.\n    ## Notes\n"
-        "    > [edge: supports] -> @claim:x\n"
-    ),
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # P2-26 (decision inline-prose-stream, S6 *Inline prose stream*): the cases of
 # local_docs/archived/pass1/link_text_citations.md, as (case text, edge expected).
 # `{arrow}` is `-> ` for the parser and `->` for the linter parity check.

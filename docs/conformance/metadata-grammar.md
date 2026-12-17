@@ -327,3 +327,70 @@ A malformed citation inside a value is value text: no edge, no ref and no citati
   "check": ["E_ORPHAN_NODE"]
 }
 ```
+
+Negative: an empty key, a key that starts with a digit and `[meta` with no colon are not `MetaLine`, so none sets metadata. The first two start with `[meta:`, so each is `W_MALFORMED_METADATA`; `[meta s] x` does not, so it is prose with no warning (S18 [metadata-grammar] item 2 and *Advisory*).
+
+```markdown
+**Claim (A):** a.
+
+> [meta: ] x
+
+> [meta: 1s] x
+
+> [meta s] x
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 1}
+  },
+  "check": ["E_ORPHAN_NODE"],
+  "lint": ["W_MALFORMED_METADATA", "W_MALFORMED_METADATA"]
+}
+```
+
+A citation in a value gives no edge and no ref, but a citation on another line of the same paragraph still gives its edge and its ref, at its own line. That line is prose beside a valid F7 line, so it is also `W_MALFORMED_METADATA` (S18 [metadata-grammar] item 3 and *Advisory*).
+
+```markdown
+**Claim (A):** a.
+
+**Claim (B):** b.
+
+> [meta: basis] see [-> @claim:a (supports)]
+> also [-> @claim:a (refutes)]
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 1},
+    "@claim:b": {"type": "Claim", "topic": "B", "metadata": {"basis": "see [-> @claim:a (supports)]"}, "line": 3}
+  },
+  "edges": [["@claim:b", "@claim:a", "refutes"]],
+  "refs": {"@claim:a": [[6, "@claim:b"]]},
+  "lint": ["W_MALFORMED_METADATA"]
+}
+```
+
+An `[edge:` line with no arrow beside a valid F7 line and no valid F6 [cross-boundary-edge] line is `W_MALFORMED_EDGE` only: the wrapped-value rule skips `[edge:` lines (S18 [metadata-grammar] *Advisory*; S7 [edge-block-grammar]).
+
+```markdown
+**Claim (A):** a.
+
+**Claim (B):** b.
+
+> [meta: status] open
+> [edge: supports] @claim:a
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 1},
+    "@claim:b": {"type": "Claim", "topic": "B", "metadata": {"status": "open"}, "line": 3}
+  },
+  "check": ["E_ORPHAN_NODE", "E_ORPHAN_NODE"],
+  "lint": ["W_MALFORMED_EDGE"]
+}
+```

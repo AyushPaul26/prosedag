@@ -809,3 +809,25 @@ An arrow split by a space (`- >`) is not an arrow: the line gives no edge and li
   "lint": ["W_MALFORMED_EDGE"]
 }
 ```
+
+`EdgeWs` admits a tab: a tab after `[edge:` and a tab on each side of the arrow still give the edge (S7 [edge-block-grammar], `EdgeWs`).
+
+```markdown
+# Doc
+
+**Claim (A):** a.
+
+**Claim (B):** b.
+
+> [edge:	supports]	->	@claim:a
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 3},
+    "@claim:b": {"type": "Claim", "topic": "B", "line": 5}
+  },
+  "edges": [["@claim:b", "@claim:a", "supports"]]
+}
+```

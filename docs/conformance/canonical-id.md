@@ -129,3 +129,42 @@ The type is slugified by the S1 algorithm without the length cap: `My_Type` give
   ]
 }
 ```
+
+The word-boundary cut applies when the last hyphen of the 64-char slice is at index 32 or later: here the only hyphen is at index 32, then at index 33, so each slug is cut before it (S1 [canonical-id], step 6).
+
+```markdown
+**Claim (gggggggggggggggggggggggggggggggg hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh):** body.
+
+**Claim (iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj):** body.
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:gggggggggggggggggggggggggggggggg": {"type": "Claim", "topic": "gggggggggggggggggggggggggggggggg hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh", "line": 1},
+    "@claim:iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii": {"type": "Claim", "topic": "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj", "line": 3}
+  },
+  "check": ["E_ORPHAN_NODE", "E_ORPHAN_NODE"]
+}
+```
+
+Only a slug longer than 64 characters is cut: each slug has one hyphen, at index 40, so the 63- and 64-character slugs are kept whole and the 65-character slug is cut before that hyphen (S1 [canonical-id], steps 5 and 6).
+
+```markdown
+**Claim (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbb):** body.
+
+**Claim (cccccccccccccccccccccccccccccccccccccccc ddddddddddddddddddddddd):** body.
+
+**Claim (eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee ffffffffffffffffffffffff):** body.
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbbbbbbbb": {"type": "Claim", "topic": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbb", "line": 1},
+    "@claim:cccccccccccccccccccccccccccccccccccccccc-ddddddddddddddddddddddd": {"type": "Claim", "topic": "cccccccccccccccccccccccccccccccccccccccc ddddddddddddddddddddddd", "line": 3},
+    "@claim:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee": {"type": "Claim", "topic": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee ffffffffffffffffffffffff", "line": 5}
+  },
+  "check": ["E_ORPHAN_NODE", "E_ORPHAN_NODE", "E_ORPHAN_NODE"]
+}
+```
