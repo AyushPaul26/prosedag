@@ -15,17 +15,17 @@ Tests all advisory diagnostic codes:
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
-import sys
 import tempfile
 import textwrap
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
+from _cli_helpers import _run_amalgam_inproc, _run_package_inproc
 from test_parser_contract import _cpu_time_per_call
 
 from prosedag.linter import LintWarning, lint, lint_text
@@ -2275,28 +2275,9 @@ def test_guards_lint_a_large_document_in_linear_time() -> None:
     assert ratio < 40
 
 
-_ROOT = Path(__file__).resolve().parents[1]
-
-
-def _run_lint(runner: str, path: Path, *flags: str) -> subprocess.CompletedProcess[str]:
-    """`prosedag <path> lint <flags>` on the package or the amalgam, with the packaged
-    config (the file's directory holds none)."""
-    env = dict(os.environ)
-    if runner == "package":
-        env["PYTHONPATH"] = os.pathsep.join(p for p in (str(_ROOT), env.get("PYTHONPATH", "")) if p)
-        argv = [sys.executable, "-m", "prosedag"]
-    else:
-        argv = [sys.executable, str(_ROOT / "standalone" / "prosedag_cli.py")]
-    return subprocess.run(  # fixed argv: sys.executable + repo entry point
-        [*argv, str(path), "lint", *flags],
-        capture_output=True,
-        text=True,
-        cwd=path.parent,
-        env=env,
-    )
-
-
-@pytest.mark.parametrize("runner", ["package", "amalgam"])
+@pytest.mark.parametrize(
+    "runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"]
+)
 @pytest.mark.parametrize(
     ("code", "text", "line"),
     [
@@ -2307,17 +2288,21 @@ def _run_lint(runner: str, path: Path, *flags: str) -> subprocess.CompletedProce
     ids=["continuation", "misaligned", "indented-code"],
 )
 def test_strict_lint_exits_1_on_each_guard(
-    runner: str, code: str, text: str, line: int, tmp_path: Path
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+    code: str,
+    text: str,
+    line: int,
+    tmp_path: Path,
 ) -> None:
     """S20 *Nothing else*: each code is a warning, exit 0 without --strict-lint and 1
     with it, on both runners; the line is the one the warning is about."""
     path = tmp_path / "t.md"
     path.write_text(text, encoding="utf-8")
-    plain = _run_lint(runner, path)
+    plain = runner(str(path), "lint", cwd=path.parent)
     assert plain.returncode == 0, plain.stdout + plain.stderr
     assert f"{path}:{line} [{code}] " in plain.stdout
     assert plain.stdout.count("[W_") == 1, plain.stdout
-    strict = _run_lint(runner, path, "--strict-lint")
+    strict = runner(str(path), "lint", "--strict-lint", cwd=path.parent)
     assert strict.returncode == 1, strict.stdout + strict.stderr
 
 

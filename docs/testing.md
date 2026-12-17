@@ -6,6 +6,12 @@ Run the suite from the project root:
 python3 -m pytest tests/ -q
 ```
 
+To run in parallel across CPU cores (requires the `dev` extra's `pytest-xdist`):
+
+```bash
+python3 -m pytest tests/ -n auto -q
+```
+
 List the tests (every module in `tests/`, its test functions, and the first docstring line of each):
 
 ```bash

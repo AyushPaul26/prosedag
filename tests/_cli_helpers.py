@@ -9,7 +9,7 @@ import io
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -87,19 +87,23 @@ def _cached_amalgam_module() -> Any:
     return module
 
 
-def _invoke_main(
-    main_fn: Callable[[], None],
+@contextlib.contextmanager
+def _cli_process_state(
     args: tuple[str, ...],
     cwd: Path | None,
     env: dict[str, str] | None = None,
-) -> subprocess.CompletedProcess[str]:
-    out, err = io.StringIO(), io.StringIO()
+    *,
+    clear_io_env: bool = False,
+) -> Iterator[None]:
+    """Isolate argv, cwd, sys.path, env, and non-prosedag sys.modules for in-process runs."""
     saved_argv = sys.argv
     saved_cwd = Path.cwd() if cwd is not None else None
     saved_path = list(sys.path)
     saved_modules = set(sys.modules)
     saved_env: dict[str, str | None] = {}
-    code = 0
+    if clear_io_env:
+        for key in ("PYTHONIOENCODING", "PYTHONUTF8"):
+            saved_env[key] = os.environ.pop(key, None)
     sys.argv = ["prosedag", *args]
     if cwd is not None:
         os.chdir(cwd)
@@ -110,20 +114,10 @@ def _invoke_main(
             importlib.invalidate_caches()
         for key, val in env.items():
             if key != "PYTHONPATH":
-                saved_env[key] = os.environ.get(key)
+                saved_env.setdefault(key, os.environ.get(key))
                 os.environ[key] = val
     try:
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            try:
-                main_fn()
-            except SystemExit as exc:
-                if isinstance(exc.code, int):
-                    code = exc.code
-                elif exc.code is None:
-                    code = 0
-                else:
-                    err.write(str(exc.code) + "\n")
-                    code = 1
+        yield
     finally:
         sys.argv = saved_argv
         if saved_cwd is not None:
@@ -137,6 +131,32 @@ def _invoke_main(
         for name in list(sys.modules):
             if name not in saved_modules and not name.startswith("prosedag"):
                 sys.modules.pop(name, None)
+
+
+def _run_main_capturing(main_fn: Callable[[], None], out: Any, err: Any) -> int:
+    """Invoke main_fn() with redirected stdout/stderr and return its exit code."""
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            main_fn()
+        except SystemExit as exc:
+            if isinstance(exc.code, int):
+                return exc.code
+            if exc.code is None:
+                return 0
+            err.write(str(exc.code) + "\n")
+            return 1
+    return 0
+
+
+def _invoke_main(
+    main_fn: Callable[[], None],
+    args: tuple[str, ...],
+    cwd: Path | None,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    out, err = io.StringIO(), io.StringIO()
+    with _cli_process_state(args, cwd, env):
+        code = _run_main_capturing(main_fn, out, err)
     return subprocess.CompletedProcess(
         args=["prosedag", *args], returncode=code, stdout=out.getvalue(), stderr=err.getvalue()
     )
@@ -257,15 +277,57 @@ def _run_bytes(
     env: dict[str, str],
 ) -> subprocess.CompletedProcess[bytes]:
     """runner's command with stdout and stderr as bytes (text=True decodes strictly)."""
-    base = _PACKAGE_ENV if runner is _run_package_inproc else _AMALGAM_ENV
-    argv = (
-        [sys.executable, "-m", "prosedag"]
-        if runner is _run_package_inproc
-        else [sys.executable, str(ROOT / "standalone" / "prosedag_cli.py")]
-    )
+    if runner in (_run_package, _run_package_inproc):
+        base = _PACKAGE_ENV
+        argv = [sys.executable, "-m", "prosedag"]
+    elif runner in (_run_amalgam, _run_amalgam_inproc):
+        base = _AMALGAM_ENV
+        argv = [sys.executable, str(ROOT / "standalone" / "prosedag_cli.py")]
+    else:
+        raise ValueError(f"Unknown runner: {runner!r}")
     cleared = {k: v for k, v in base.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
     return subprocess.run(  # fixed argv: sys.executable + repo package or script
         [*argv, *args], capture_output=True, cwd=cwd, env={**cleared, **env}
+    )
+
+
+def _run_bytes_inproc(
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+    *args: str,
+    cwd: Path | None = ROOT,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[bytes]:
+    """Run runner's main() in-process, capturing raw UTF-8 stdout and stderr bytes.
+
+    Clears PYTHONIOENCODING/PYTHONUTF8 before applying env (matching _run_bytes),
+    wraps stdout with errors='strict' so main()'s reconfigure(errors='backslashreplace')
+    is exercised, and wraps stderr with errors='backslashreplace' (matching CPython's
+    stderr and SystemExit(str) encoding), both with newline='\n' to preserve raw '\r'.
+    """
+    if runner in (_run_package, _run_package_inproc):
+        main_fn: Callable[[], None] = main
+    elif runner in (_run_amalgam, _run_amalgam_inproc):
+        main_fn = _cached_amalgam_module().main
+    else:
+        raise ValueError(f"Unknown runner: {runner!r}")
+    out_buf, err_buf = io.BytesIO(), io.BytesIO()
+    out = io.TextIOWrapper(out_buf, encoding="utf-8", errors="strict", newline="\n")
+    err = io.TextIOWrapper(err_buf, encoding="utf-8", errors="backslashreplace", newline="\n")
+    try:
+        with _cli_process_state(args, cwd, env, clear_io_env=True):
+            code = _run_main_capturing(main_fn, out, err)
+    finally:
+        if not out.closed:
+            out.flush()
+            out.detach()
+        if not err.closed:
+            err.flush()
+            err.detach()
+    return subprocess.CompletedProcess(
+        args=["prosedag", *args],
+        returncode=code,
+        stdout=out_buf.getvalue(),
+        stderr=err_buf.getvalue(),
     )
 
 
