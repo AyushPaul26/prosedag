@@ -18,14 +18,13 @@ import pytest
 from _cli_helpers import (
     _EMPTY_AUDIT,
     _FF,
-    _STDOUT_ENVS,
     DEMO,
     INVALID_GRAPH,
     ROOT,
     _empty_parser_run,
     _query_module,
     _run_amalgam_inproc,
-    _run_bytes,
+    _run_bytes_inproc,
     _run_package_inproc,
 )
 
@@ -1730,22 +1729,21 @@ def _assert_odd_name_is_its_twin(
     files: dict[str, str],
     breaks: str,
     *command: str,
-) -> bytes:
+) -> subprocess.CompletedProcess[bytes]:
     """command on a workspace whose names hold breaks gives, byte for byte, what it
-    gives on the twin whose names hold their character references; the odd output."""
+    gives on the twin whose names hold their character references; the odd result."""
     from prosedag.linter import _one_line
 
     _write_odd_workspace(tmp_path / "odd", files, breaks)
     _write_odd_workspace(tmp_path / "twin", files, _one_line(breaks))
-    env = _STDOUT_ENVS["utf-8"]
-    odd = _run_bytes(runner, "ws", *command, cwd=tmp_path / "odd", env=env)
-    twin = _run_bytes(runner, "ws", *command, cwd=tmp_path / "twin", env=env)
+    odd = _run_bytes_inproc(runner, "ws", *command, cwd=tmp_path / "odd")
+    twin = _run_bytes_inproc(runner, "ws", *command, cwd=tmp_path / "twin")
     assert (odd.returncode, odd.stdout, odd.stderr) == (
         twin.returncode,
         twin.stdout,
         twin.stderr,
     ), command
-    return odd.stdout
+    return odd
 
 
 def _json_strings(value: Any) -> list[str]:
@@ -1783,10 +1781,10 @@ def test_line_break_in_a_file_name_stays_on_one_check_line(
     as a character reference, as the lint and 'Error:' lines do (P6-25)."""
     dangling = _assert_odd_name_is_its_twin(
         runner, tmp_path / "dangling", _DANGLING_SITE_FILES, _ODD_BREAKS[breaks], "check"
-    )
+    ).stdout
     provenance = _assert_odd_name_is_its_twin(
         runner, tmp_path / "prov", _PROVENANCE_SITE_FILES, _ODD_BREAKS[breaks], "check"
-    )
+    ).stdout
     if breaks == "lf":
         assert b"\n  @claim:gone  (ws/we&#10;ird.md:1)\n" in dangling, dangling
         assert b"\n  @claim:nope  (ws/we&#10;ird.md:3 \xe2\x86\x90 @claim:a)\n" in dangling
@@ -1834,18 +1832,16 @@ def test_line_break_in_a_root_pseudo_node_stays_on_one_line(
     printed = pseudo.encode("utf-8", "backslashreplace")
     check = _assert_odd_name_is_its_twin(
         runner, tmp_path / "check", _ROOT_EDGE_FILES, _ODD_BREAKS[breaks], "check"
-    )
+    ).stdout
     assert b"\n  " + printed + b" \xe2\x86\x92(supports)\xe2\x86\x92 @claim:zz: " in check
     refs = _assert_odd_name_is_its_twin(
         runner, tmp_path / "refs", _ROOT_EDGE_FILES, _ODD_BREAKS[breaks], "refs"
-    )
+    ).stdout
     assert b"\n    line 1  \xe2\x86\x90 " + printed + b"\n" in refs, refs
 
     # edges is checked against the written-out table rather than a twin.
     _write_odd_workspace(tmp_path / "edges", _ROOT_EDGE_FILES, _ODD_BREAKS[breaks])
-    proc = _run_bytes(
-        runner, "ws", "edges", cwd=tmp_path / "edges", env=_STDOUT_ENVS["utf-8"]
-    )
+    proc = _run_bytes_inproc(runner, "ws", "edges", cwd=tmp_path / "edges")
     expected = "\n".join(
         [
             f"{'Source':<35} {'Relation':<16} Target",
@@ -2017,8 +2013,7 @@ def test_line_break_in_a_file_name_stays_on_one_duplicate_line(
     commands = [["check"], ["chain"]] if case == "cross-file" else [["check"]]
     for command in commands:
         root = tmp_path / command[0]
-        _assert_odd_name_is_its_twin(runner, root, files, _NAME_BREAKS[breaks], *command)
-        proc = _run_bytes(runner, "ws", *command, cwd=root / "odd", env=_STDOUT_ENVS["utf-8"])
+        proc = _assert_odd_name_is_its_twin(runner, root, files, _NAME_BREAKS[breaks], *command)
         assert (proc.returncode, proc.stdout) == (1, b""), proc.stderr
         name = next(iter(files)).format(b={"lf": "&#10;", "cr": "&#13;", "ls": "&#8232;"}[breaks])
         topic = "Q" if case == "alias" else "A"
@@ -2040,7 +2035,7 @@ def test_line_break_in_a_root_pseudo_node_stays_on_one_chain_line(
     (tmp_path / "w" / f"we{brk}ird.md").write_text(
         "See [-> @claim:a (supports)].\n\n**Claim (A):** a.\n", encoding="utf-8"
     )
-    proc = _run_bytes(runner, "w", "chain", cwd=tmp_path, env=_STDOUT_ENVS["utf-8"])
+    proc = _run_bytes_inproc(runner, "w", "chain", cwd=tmp_path)
     assert (proc.returncode, proc.stderr) == (0, b""), proc.stderr
     assert proc.stdout == (
         "Longest path (2 nodes):\n"
