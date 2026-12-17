@@ -214,7 +214,7 @@ COMMANDS: list[dict[str, Any]] = [
     {
         "name": "refs",
         "description": (
-            "Citation index: every [-> target] reference, typed or untyped, with "
+            "Citation index: every [ref: target] reference and [-> target] citation, typed or untyped, with "
             "its source node and line, and the declared node its target resolves "
             "to, through the resolver check uses: a canonical ID (@type:slug, "
             "derived from the label, so no declaration line shows it), an "

@@ -9,7 +9,7 @@ Compact reference for authoring valid proseDAG Markdown (CommonMark AST-based).
 | **F1** | Node declaration | `**Type (Topic):** Body...`<br>`**Type (Topic) [@Alias]:** Body...` | Declares `@type:topic-slug` (+ optional alias). |
 | **F2** | Qualified declaration | `**Type [Qualifier] (Topic):** Body...` | Declares `@type:topic-slug` with `qualifier`. |
 | **F3** | Containment edge | Nested list / section lead scope | Emits `parent -> child (default_rel)`. |
-| **F4** | Untyped citation *(legacy)* | `[-> @target]` | Ref entry only, no edge. Prefer F8 (`lint` hints `H_UNTYPED_ARROW`). |
+| **F4** | Untyped citation *(older form)* | `[-> @target]` | Ref entry only, no edge. Prefer F8 (`lint` hints `H_UNTYPED_ARROW`). |
 | **F5** | Typed citation | `[-> @target (rel)]` | Emits `enclosing_node -> @target (rel)`. |
 | **F6** | Cross-boundary edge | `> [edge: rel] -> [file#]@target` | Emits `active_node -> target (rel)`. |
 | **F7** | Metadata line | `> [meta: key] value` | Attaches `key: value` to active node; no edge/ref. |
