@@ -41,4 +41,4 @@ Before emitting Markdown:
 | `E_TARGET_NOT_FOUND` | Edge (or workspace ref) target matches no declared node | Run `prosedag <target> edges` / `refs --json` and fix the ID, alias, or `file.md#` qualifier. |
 | `W_EMPHASIS_HEADER` | Single-asterisk `*Type (Topic):*` instead of bold `**...**` | Change to double asterisks `**Type (Topic):**`. |
 | `W_MALFORMED_CITATION` | Broken bracket, relation inside `[ref: ...]`, or unclosed citation | Use `[-> @id (rel)]` for edges and `[ref: @id]` (no relation, no `;`) for soft refs. |
-| `H_UNTYPED_ARROW` | Legacy `[-> @target]` with no relation | Rewrite to `[ref: @target]` (advisory hint; ignored by `--strict-lint`). |
+| `H_UNTYPED_ARROW` | Older-form `[-> @target]` with no relation | Rewrite to `[ref: @target]` (advisory hint; ignored by `--strict-lint`). |

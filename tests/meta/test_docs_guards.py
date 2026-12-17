@@ -75,7 +75,8 @@ not read are examples, not an exhaustive list.
   them aside), as a multiset (P7-4).
 - Each character str.isspace() accepts, the set CitationWs admits, before the
   relation or after it inside a citation clause's parentheses still gives the
-  typed edge.
+  typed edge (TargetClause) and matches both the parser and CitationBlock in a
+  relation-only clause (OtherClause).
 - S4's HeaderWs, read as a regex, admits a separator exactly where parse declares
   the header with its aliases, at each HeaderWs site, the empty separator
   tried too; the site inside a two-word qualifier is read against S4's
@@ -723,13 +724,11 @@ def _ebnf_regex(rules: dict[str, str], name: str) -> str:
     return "".join(out)
 
 
-# '(\tsupports\n)': CitationWs admits any whitespace, a line break included (P9-24);
-# '( supports\x1c)': any whitespace \s matches, not ASCII whitespace only (U+001C, S6);
-# '(\xa0supports)': a no-break space too, not only the ASCII and \x1c-\x1f controls.
-_CITATION_TOKENS = (
-    "@a", "@b", ",", ";", " ", "(supports)", "( supports )", "(\tsupports\n)", "( supports\x1c)",
-    "(\xa0supports)", "junk",
-)
+# Structural token alphabet for the depth-5 Cartesian sweep. Whitespace variants
+# inside relation parentheses (ASCII, line breaks, U+001C..U+001F, U+00A0, etc.)
+# are covered exhaustively across all 29 str.isspace() characters for both
+# TargetClause and OtherClause in test_citation_relation_admits_every_isspace_character.
+_CITATION_TOKENS = ("@a", "@b", ",", ";", " ", "(supports)", "junk")
 _CLAUSE_RELATION = re.compile(r"[,\s]*(\(\s*[a-z][a-z0-9_-]*\s*\))\s*")
 
 
@@ -1349,7 +1348,9 @@ def test_spec_citation_block_matches_the_parser() -> None:
 def test_citation_relation_admits_every_isspace_character() -> None:
     """Every character str.isspace() accepts, the set \\s matches (CitationWs ::= [\\s]*),
     before the relation or after it inside the clause's parentheses, still gives the
-    typed edge, and S6's CitationBlock matches the bracket."""
+    typed edge (TargetClause) and matches both _citation_parsed (citation_clauses,
+    citation_non_targets, _CLAUSE_RELATION) and S6's CitationBlock in a relation-only
+    clause (OtherClause)."""
     block = re.compile(_ebnf_regex(_ebnf_raw_rules(_SPEC_TEXT), "CitationBlock"))
     spaces = [chr(i) for i in range(sys.maxunicode + 1) if chr(i).isspace()]
     assert len(spaces) == 29, [f"U+{ord(ch):04X}" for ch in spaces]
@@ -1358,6 +1359,9 @@ def test_citation_relation_admits_every_isspace_character() -> None:
             got = [(rel, targets) for rel, targets, _ in citation_clauses(prose)]
             assert got == [("supports", ["@a"])], f"U+{ord(ch):04X} {where} the relation: {got}"
             assert block.fullmatch(prose), f"U+{ord(ch):04X} {where} the relation: CitationBlock"
+        for where, prose in (("before", f"[-> @a; ({ch}supports)]"), ("after", f"[-> @a; ( supports{ch})]")):
+            assert _citation_parsed(prose[4:-1]), f"U+{ord(ch):04X} {where} OtherClause: parser"
+            assert block.fullmatch(prose), f"U+{ord(ch):04X} {where} OtherClause: CitationBlock"
 
 
 _HEADER_SEPARATORS = ("", " ", "\t", "  ", " \t", "\u00a0", "\u3000", "\x0c", "\x0b", "\x1c", "\u200b")

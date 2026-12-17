@@ -27,7 +27,7 @@ An unqualified alias in another file binds workspace-wide to the canonical ID (X
 }
 ```
 
-Negative: an F6 [cross-boundary-edge] edge records no ref (refs come from F4 [untyped-citation] and F5 [typed-citation] citations only; S15 [data-model]), and the edge is listed once under `edges`.
+Negative: an F6 [cross-boundary-edge] edge records no ref (refs come from F4 [untyped-citation], F5 [typed-citation] and F8 [ref-citation] citations only; S15 [data-model]), and the edge is listed once under `edges`.
 
 ```markdown file=specs/a.md
 **Requirement (Audit Trail) [@AUD-01]:** Append-only log.
