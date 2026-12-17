@@ -443,3 +443,29 @@ A cross-boundary block under an untyped heading in a later item has no source, a
   "check": ["E_ORPHAN_EDGE", "E_ORPHAN_NODE"]
 }
 ```
+
+An untyped heading inside a list item hides the lead only until that item closes: a later sibling item is the child of the lead again (EC2 [nested-typed-citation]; S8 [scope-stack]).
+
+````markdown
+# Doc
+
+**Goal (G):** g.
+
+- **Claim (A):** a.
+  ## Notes
+- **Claim (B):** b.
+````
+
+```json expected
+{
+  "nodes": {
+    "@goal:g": {"type": "Goal", "topic": "G", "line": 3},
+    "@claim:a": {"type": "Claim", "topic": "A", "parent": "@goal:g", "line": 5},
+    "@claim:b": {"type": "Claim", "topic": "B", "parent": "@goal:g", "line": 7}
+  },
+  "edges": [
+    ["@goal:g", "@claim:a", "supported_by"],
+    ["@goal:g", "@claim:b", "supported_by"]
+  ]
+}
+```

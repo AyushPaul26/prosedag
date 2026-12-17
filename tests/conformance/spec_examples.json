@@ -2996,6 +2996,94 @@
       "source": "docs/conformance/canonical-id.md"
     },
     {
+      "config": null,
+      "expected": {
+        "check": [
+          "E_ORPHAN_NODE",
+          "E_ORPHAN_NODE"
+        ],
+        "edges": [],
+        "lint": [],
+        "nodes": {
+          "@claim:gggggggggggggggggggggggggggggggg": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "gggggggggggggggggggggggggggggggg hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
+            "type": "Claim"
+          },
+          "@claim:iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj",
+            "type": "Claim"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "**Claim (gggggggggggggggggggggggggggggggg hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh):** body.\n\n**Claim (iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj):** body.\n"
+      },
+      "id": "canonical-id-9",
+      "line": 135,
+      "rule": "S1 canonical-id",
+      "source": "docs/conformance/canonical-id.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [
+          "E_ORPHAN_NODE",
+          "E_ORPHAN_NODE",
+          "E_ORPHAN_NODE"
+        ],
+        "edges": [],
+        "lint": [],
+        "nodes": {
+          "@claim:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbbbbbbbb": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbb",
+            "type": "Claim"
+          },
+          "@claim:cccccccccccccccccccccccccccccccccccccccc-ddddddddddddddddddddddd": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "cccccccccccccccccccccccccccccccccccccccc ddddddddddddddddddddddd",
+            "type": "Claim"
+          },
+          "@claim:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee": {
+            "aliases": [],
+            "line": 5,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee ffffffffffffffffffffffff",
+            "type": "Claim"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "**Claim (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbb):** body.\n\n**Claim (cccccccccccccccccccccccccccccccccccccccc ddddddddddddddddddddddd):** body.\n\n**Claim (eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee ffffffffffffffffffffffff):** body.\n"
+      },
+      "id": "canonical-id-10",
+      "line": 153,
+      "rule": "S1 canonical-id",
+      "source": "docs/conformance/canonical-id.md"
+    },
+    {
       "config": {
         "relation_classes": {
           "next_state": "flow"
@@ -8532,6 +8620,126 @@
     {
       "config": null,
       "expected": {
+        "check": [],
+        "edges": [
+          [
+            "@claim:c",
+            "@claim:a",
+            "supports"
+          ],
+          [
+            "@claim:c",
+            "@claim:b",
+            "supports"
+          ]
+        ],
+        "lint": [],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          },
+          "@claim:b": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "B",
+            "type": "Claim"
+          },
+          "@claim:c": {
+            "aliases": [],
+            "line": 5,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "C",
+            "type": "Claim"
+          }
+        },
+        "refs": {
+          "@claim:a": [
+            [
+              5,
+              "@claim:c"
+            ]
+          ],
+          "@claim:b": [
+            [
+              5,
+              "@claim:c"
+            ]
+          ]
+        }
+      },
+      "files": {
+        "example.md": "**Claim (A):** a.\n\n**Claim (B):** b.\n\n**Claim (C):** c [-> @claim:a,\t@claim:b (supports)].\n"
+      },
+      "id": "citation-grammar-108",
+      "line": 2222,
+      "rule": "S6 citation-grammar",
+      "source": "docs/conformance/citation-grammar.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [
+          "E_FILE_NOT_FOUND"
+        ],
+        "edges": [
+          [
+            "@claim:b",
+            "@claim:a",
+            "supports"
+          ]
+        ],
+        "lint": [],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          },
+          "@claim:b": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "B",
+            "type": "Claim"
+          }
+        },
+        "refs": {
+          "@claim:a": [
+            [
+              3,
+              "@claim:b"
+            ]
+          ]
+        }
+      },
+      "files": {
+        "example.md": "**Claim (A):** a.\n\n**Claim (B):** b [-> f[a.md#@claim:a (supports)].\n"
+      },
+      "id": "citation-grammar-109",
+      "line": 2250,
+      "rule": "S6 citation-grammar",
+      "source": "docs/conformance/citation-grammar.md"
+    },
+    {
+      "config": null,
+      "expected": {
         "check": [
           "E_ORPHAN_NODE"
         ],
@@ -13709,6 +13917,48 @@
       },
       "id": "edge-block-grammar-38",
       "line": 795,
+      "rule": "S7 edge-block-grammar",
+      "source": "docs/conformance/edge-block-grammar.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [],
+        "edges": [
+          [
+            "@claim:b",
+            "@claim:a",
+            "supports"
+          ]
+        ],
+        "lint": [],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          },
+          "@claim:b": {
+            "aliases": [],
+            "line": 5,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "B",
+            "type": "Claim"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "# Doc\n\n**Claim (A):** a.\n\n**Claim (B):** b.\n\n> [edge:\tsupports]\t->\t@claim:a\n"
+      },
+      "id": "edge-block-grammar-39",
+      "line": 815,
       "rule": "S7 edge-block-grammar",
       "source": "docs/conformance/edge-block-grammar.md"
     },
@@ -19287,6 +19537,134 @@
     {
       "config": null,
       "expected": {
+        "check": [
+          "E_ORPHAN_NODE"
+        ],
+        "edges": [],
+        "lint": [
+          "W_MALFORMED_METADATA",
+          "W_MALFORMED_METADATA"
+        ],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "**Claim (A):** a.\n\n> [meta: ] x\n\n> [meta: 1s] x\n\n> [meta s] x\n"
+      },
+      "id": "metadata-grammar-19",
+      "line": 333,
+      "rule": "S18 metadata-grammar",
+      "source": "docs/conformance/metadata-grammar.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [],
+        "edges": [
+          [
+            "@claim:b",
+            "@claim:a",
+            "refutes"
+          ]
+        ],
+        "lint": [
+          "W_MALFORMED_METADATA"
+        ],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          },
+          "@claim:b": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {
+              "basis": "see [-> @claim:a (supports)]"
+            },
+            "parent": null,
+            "qualifier": null,
+            "topic": "B",
+            "type": "Claim"
+          }
+        },
+        "refs": {
+          "@claim:a": [
+            [
+              6,
+              "@claim:b"
+            ]
+          ]
+        }
+      },
+      "files": {
+        "example.md": "**Claim (A):** a.\n\n**Claim (B):** b.\n\n> [meta: basis] see [-> @claim:a (supports)]\n> also [-> @claim:a (refutes)]\n"
+      },
+      "id": "metadata-grammar-20",
+      "line": 355,
+      "rule": "S18 metadata-grammar",
+      "source": "docs/conformance/metadata-grammar.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [
+          "E_ORPHAN_NODE",
+          "E_ORPHAN_NODE"
+        ],
+        "edges": [],
+        "lint": [
+          "W_MALFORMED_EDGE"
+        ],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          },
+          "@claim:b": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {
+              "status": "open"
+            },
+            "parent": null,
+            "qualifier": null,
+            "topic": "B",
+            "type": "Claim"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "**Claim (A):** a.\n\n**Claim (B):** b.\n\n> [meta: status] open\n> [edge: supports] @claim:a\n"
+      },
+      "id": "metadata-grammar-21",
+      "line": 378,
+      "rule": "S18 metadata-grammar",
+      "source": "docs/conformance/metadata-grammar.md"
+    },
+    {
+      "config": null,
+      "expected": {
         "check": [],
         "edges": [
           [
@@ -21211,6 +21589,62 @@
       },
       "id": "nested-typed-citation-17",
       "line": 423,
+      "rule": "EC2 nested-typed-citation",
+      "source": "docs/conformance/nested-typed-citation.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [],
+        "edges": [
+          [
+            "@goal:g",
+            "@claim:a",
+            "supported_by"
+          ],
+          [
+            "@goal:g",
+            "@claim:b",
+            "supported_by"
+          ]
+        ],
+        "lint": [],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 5,
+            "metadata": {},
+            "parent": "@goal:g",
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          },
+          "@claim:b": {
+            "aliases": [],
+            "line": 7,
+            "metadata": {},
+            "parent": "@goal:g",
+            "qualifier": null,
+            "topic": "B",
+            "type": "Claim"
+          },
+          "@goal:g": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "G",
+            "type": "Goal"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "# Doc\n\n**Goal (G):** g.\n\n- **Claim (A):** a.\n  ## Notes\n- **Claim (B):** b.\n"
+      },
+      "id": "nested-typed-citation-18",
+      "line": 449,
       "rule": "EC2 nested-typed-citation",
       "source": "docs/conformance/nested-typed-citation.md"
     },

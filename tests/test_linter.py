@@ -1506,7 +1506,17 @@ def test_malformed_edge_messages_say_the_line_gives_no_f6_edge() -> None:
 
 @pytest.mark.parametrize(
     "path",
-    ["f`x`.md", "f![i](p.png).md", "f<span>.md", "f<http://x.y>.md", "f\\[a.md", "f&#93;a.md"],
+    [
+        "f`x`.md",
+        "`f.md`",
+        "f![i](p.png).md",
+        "f<span>.md",
+        "f<http://x.y>.md",
+        "f\\[a.md",
+        "f\\]a.md",
+        "f&#91;a.md",
+        "f&#93;a.md",
+    ],
 )
 def test_inert_part_in_a_cited_path_is_prose_or_malformed(tmp_path: Path, path: str) -> None:
     """Regression (P8-30, citation-inert-path): alone such an item is prose (no edge,
@@ -1523,8 +1533,13 @@ def test_inert_part_in_a_cited_path_is_prose_or_malformed(tmp_path: Path, path: 
     beside = f"**Claim (A):** a.\n\n**Claim (B):** b [-> {path}#@claim:a, @claim:a (refutes)].\n"
     nodes, warnings = _nodes_and_lint(tmp_path, beside)
     assert parse(str(tmp_path / "doc.md")).edges == [("@claim:b", "@claim:a", "refutes")]
-    assert [(w.code, w.message.split("'")[1]) for w in warnings] == [
-        ("W_MALFORMED_CITATION", f"{path}#@claim:a")
+    assert [(w.line, w.code, w.message) for w in warnings] == [
+        (
+            3,
+            "W_MALFORMED_CITATION",
+            f"'{path}#@claim:a' in a citation is not a target and is ignored. A target "
+            "is '@ID' or 'path#@ID', and a relation follows the targets as '(rel)'.",
+        )
     ]
 
 
@@ -2218,6 +2233,23 @@ def test_frontmatter_lines_start_no_block_and_count_from_the_file_start() -> Non
     assert [(line, code) for line, code, _ in _guards(text)] == [(5, "W_CONTINUATION_HEADER")]
 
 
+@pytest.mark.parametrize(
+    "sep",
+    ["\f", "\v", "\x1c", "\x85", "\u2028", "\u2029"],
+    ids=["ff", "vt", "fs", "nel", "ls", "ps"],
+)
+def test_frontmatter_lines_end_only_at_line_feeds_and_returns(tmp_path: Path, sep: str) -> None:
+    """S14: a line ends at a line feed or a carriage return, never at a form feed or
+    another separator, so the node and the lint warning after the frontmatter keep
+    their source lines (4 and 6)."""
+    text = f"---\n**Claim (I):** a.\n{sep}---\n**Claim (A):** a.\n\n**Claim (B)** no colon.\n"
+    doc = tmp_path / "d.md"
+    doc.write_text(text, encoding="utf-8", newline="")
+    ir = parse(str(doc), _CONFIG)
+    assert {n: ir.attrs[n].line for n in ir.nodes} == {"@claim:a": 4}
+    assert [(w.line, w.code) for w in lint_text(text, _CONFIG)] == [(6, "W_MISSING_COLON")]
+
+
 def test_guard_warnings_are_merged_in_line_order() -> None:
     """The guard warnings come at their line among the other warnings."""
     text = "**Claim (A):** a [->@claim:a (supports)].\n    **Claim (B):** b.\n\n**Claimm (C):** c.\n"
@@ -2322,11 +2354,15 @@ def test_unquoted_spaced_path_after_valid_edge_line_is_reported_at_its_line() ->
     assert [(w.code, w.line) for w in ws] == [("W_UNQUOTED_PATH_WITH_SPACES", 8)]
 
 
-def test_duplicate_key_survives_a_duplicate_declaration() -> None:
-    """Lenient parse during lint keeps going past a duplicate node declaration."""
-    text = (
-        "**Claim (A):** one.\n\n"
-        "> [meta: status] open\n> [meta: status] closed\n\n"
-        "**Claim (A):** two.\n"
-    )
-    assert _lint_meta(text) == [(4, "W_DUPLICATE_METADATA_KEY")]
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("**Claim (A):** one.\n\n> [meta: s] 1\n> [meta: s] 2\n\n**Claim (A):** two.\n", 4),
+        ("**Claim (A):** one.\n\n**Claim (A):** two.\n\n> [meta: s] 1\n> [meta: s] 2\n", 6),
+    ],
+    ids=["meta-before", "meta-after"],
+)
+def test_duplicate_key_survives_a_duplicate_declaration(text: str, line: int) -> None:
+    """Lenient parse during lint keeps going past a duplicate node declaration, before
+    and after it."""
+    assert _lint_meta(text) == [(line, "W_DUPLICATE_METADATA_KEY")]

@@ -2216,3 +2216,51 @@ With a matching definition, the shortcut image's alt text is inert: a reference 
   "check": ["E_ORPHAN_NODE", "E_ORPHAN_NODE"]
 }
 ```
+
+`CitationWs` admits a tab: a tab after the comma still separates two targets, so the citation gives both edges (S6 [citation-grammar], `CitationWs`).
+
+```markdown
+**Claim (A):** a.
+
+**Claim (B):** b.
+
+**Claim (C):** c [-> @claim:a,	@claim:b (supports)].
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 1},
+    "@claim:b": {"type": "Claim", "topic": "B", "line": 3},
+    "@claim:c": {"type": "Claim", "topic": "C", "line": 5}
+  },
+  "edges": [
+    ["@claim:c", "@claim:a", "supports"],
+    ["@claim:c", "@claim:b", "supports"]
+  ],
+  "refs": {
+    "@claim:a": [[5, "@claim:c"]],
+    "@claim:b": [[5, "@claim:c"]]
+  }
+}
+```
+
+A `[` that is neither escaped nor entity-encoded is a path character, so `f[a.md` is a path: the citation gives its edge and its ref with no warning, and the missing file is `E_FILE_NOT_FOUND` (S6 [citation-grammar]; EC6 [file-qualified-citation], item 1).
+
+```markdown
+**Claim (A):** a.
+
+**Claim (B):** b [-> f[a.md#@claim:a (supports)].
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 1},
+    "@claim:b": {"type": "Claim", "topic": "B", "line": 3}
+  },
+  "edges": [["@claim:b", "@claim:a", "supports"]],
+  "refs": {"@claim:a": [[3, "@claim:b"]]},
+  "check": ["E_FILE_NOT_FOUND"]
+}
+```
