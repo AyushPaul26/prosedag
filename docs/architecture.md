@@ -79,7 +79,7 @@ class Graph:
     def cyclic_components(...)   # one cycle per strongly connected component that has one
     def flow_cycles(...)         # one cycle per strongly connected component of the flow subgraph that has one
     def topological_order(...)   # Kahn's algorithm
-    def longest_path(...)        # DP over topological order
+    def longest_path(...)        # DP over reverse topological order; ties: smallest ID sequence
     def ancestors(node_id)       # BFS on pred
     def descendants(node_id)     # BFS on adj
     def orphans(...)             # declared nodes with no edge in either direction
@@ -212,6 +212,8 @@ When a document starts with YAML frontmatter (`--- ... ---`), the parser pads th
 - **Decision (causal subgraph):** `find_cycle()`, `cyclic_components()`, `topological_order()` and `longest_path()` run on the causal subgraph: the edges whose relation `relation_classes` does not class `flow` (S17 [causal-acyclicity]). `flow_cycles()` runs on the flow subgraph and only reports. `ancestors`, `descendants` and orphans read every edge.
 
 `topological_order()` calls `find_cycle()` before attempting Kahn's algorithm. If a cycle exists it returns `None` immediately rather than entering an infinite loop or producing a partial traversal. All callers that depend on topological order (`longest_path`, `chain`) check for `None` before proceeding.
+
+- **Decision (chain tie-break):** When several paths share the maximum length, `longest_path()` (and so `chain`) returns the one whose sequence of node IDs is lexicographically smallest, compared element by element from the start node in plain `str` order (Unicode code points, the order Python sorts strings in). It computes, over the reverse topological order, the number of nodes on the longest path from each node, then starts at the smallest ID with the maximum and steps each time to the smallest-ID successor that keeps a longest path. This makes the path a pure function of the graph: it does not depend on edge or citation order, on whether an edge comes from containment or a citation, or on the order of Kahn's queue. It matches the ID-sorted conventions of `cyclic_components()` and `orphans()`.
 
 ### Known limitation: long inline paragraphs
 
