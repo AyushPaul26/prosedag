@@ -526,6 +526,26 @@ def test_longest_path_tie_break_is_the_smallest_id_sequence(case: str) -> None:
     assert _rc_graph([(u, v, "supports") for u, v in edges]).longest_path() == expected
 
 
+def test_longest_path_tie_break_follows_causal_edges_only() -> None:
+    """Regression (#26): the walk steps along causal edges. The flow edge a -> b
+    reaches a node of the height the walk wants next (b heads b -> e, as c heads
+    c -> d) and b < c, so a walk over every edge would return [a, b, e]."""
+    edges = [("a", "c", "s"), ("c", "d", "s"), ("b", "e", "s"), ("a", "b", "next")]
+    assert _rc_graph(edges, _FLOW).longest_path() == ["a", "c", "d"]
+
+
+def test_longest_path_of_isolated_nodes_is_the_smallest_id() -> None:
+    """With no edge every node is a path of one node, so the smallest ID wins,
+    whatever the insertion order (#26)."""
+    from prosedag.engine import Graph
+
+    for order in (["b", "a", "c"], ["c", "b", "a"], ["a", "c", "b"]):
+        dag = Graph()
+        for n in order:
+            dag.add_node(n)
+        assert dag.longest_path() == ["a"], order
+
+
 def _brute_force_longest_path(nodes: list[str], edges: list[tuple[str, str]]) -> list[str]:
     succ: dict[str, set[str]] = {n: set() for n in nodes}
     for u, v in edges:

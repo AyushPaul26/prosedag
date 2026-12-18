@@ -1566,6 +1566,37 @@ def test_lazy_meta_line_is_flagged_with_the_add_the_arrow_hint() -> None:
     assert "Add the '>'" in found[0].message
 
 
+def test_malformed_quoted_meta_line_gets_the_f7_form_hint() -> None:
+    """S18: a quoted `[meta:` line that is no F7 line, and is no lazy line, is
+    named in full with the form to use (#26)."""
+    text = "**Claim (A):** a.\n\n> [meta: s] open\n> [meta: 1s] team\n"
+    found = lint_text(text, _CONFIG, file_path="t.md")
+    assert [(w.line, w.code, w.message) for w in found] == [
+        (
+            4,
+            "W_MALFORMED_METADATA",
+            "'[meta: 1s] team' is not a valid F7 [metadata-line] line, so it sets no "
+            "metadata. Use '> [meta: <key>] <value>': a lowercase key, then a value on "
+            "the same line.",
+        )
+    ]
+
+
+def test_unquoted_meta_line_is_numbered_from_its_paragraph() -> None:
+    """S18 item 1: the warning names the source line of an unquoted `[meta:` line
+    that is neither in the first paragraph nor on its paragraph's first line (#26)."""
+    text = "**Claim (A):** a.\n\nx\ny\n[meta: s] v\n"
+    found = lint_text(text, _CONFIG, file_path="t.md")
+    assert [(w.line, w.code, w.message) for w in found] == [
+        (
+            5,
+            "W_MALFORMED_METADATA",
+            "'[meta: s] v' is not in a blockquote paragraph, so it sets no metadata. "
+            "Write it as '> [meta: <key>] <value>'.",
+        )
+    ]
+
+
 
 
 
@@ -1613,6 +1644,15 @@ def test_citation_code_on_a_valid_meta_line_with_no_node_is_also_dropped() -> No
     config = {**_CONFIG, "relations": ["supports"]}
     found = lint_text("> [meta: b] see [-> @claim:a (bogus)]\n", config, file_path="t.md")
     assert [(w.line, w.code) for w in found] == [(1, "W_MALFORMED_METADATA")]
+
+
+def test_valid_meta_line_with_no_node_is_named_at_its_own_line() -> None:
+    """S18: a valid F7 line before any declaration sets nothing; the warning names
+    its line, here not the first (#26)."""
+    found = lint_text("intro\n\n> [meta: b] x\n", _CONFIG, file_path="t.md")
+    assert [(w.line, w.code, w.message) for w in found] == [
+        (3, "W_MALFORMED_METADATA", "'[meta: b] x' has no node to set: no declaration is in scope.")
+    ]
 
 
 _SCHEMA = {
@@ -2231,6 +2271,16 @@ def test_frontmatter_lines_start_no_block_and_count_from_the_file_start() -> Non
     """S20 item 2 and S14: frontmatter is no block; lines are the file's lines."""
     text = "---\n title: x\n---\n**Decision (D):** d.\n2. **Risk (R):** r.\n"
     assert [(line, code) for line, code, _ in _guards(text)] == [(5, "W_CONTINUATION_HEADER")]
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"])
+def test_lint_text_blanks_frontmatter_at_each_line_ending(eol: str) -> None:
+    """S14: lint_text takes the text as given (parse and lint read files with
+    universal newlines, lint_text callers need not), so frontmatter whose lines end
+    at a bare carriage return is blanked too: the header in it gets no warning (#26)."""
+    lines = ["---", "**Claim (I)** no colon.", "---", "**Claim (A):** a.", "", "**Claim (B)** no colon.", ""]
+    found = lint_text(eol.join(lines), _CONFIG)
+    assert [(w.line, w.code) for w in found] == [(6, "W_MISSING_COLON")]
 
 
 @pytest.mark.parametrize(
