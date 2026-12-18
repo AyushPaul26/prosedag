@@ -53,10 +53,12 @@ from conformance_reader import (  # noqa: E402
     codes_named,
     diagnostic_codes,
     edge_key,
+    folder_example_counts,
     read_all,
     read_examples,
     read_folder,
     read_repo,
+    readme_count_errors,
     rule_definitions,
     rule_slugs,
     site_key,
@@ -366,6 +368,18 @@ def test_readme_links_every_example_file_once_in_spec_order() -> None:
 
 def _readme_links(readme: str) -> list[str]:
     return re.findall(r"\(([a-z0-9-]+)\.md\)", readme)
+
+
+def test_readme_counts_the_examples_of_each_file() -> None:
+    """Regression (#24): each README entry's "(N more examples)" is the number of
+    example groups in its file, so adding or removing an example cannot leave the
+    README stale. scripts/build_conformance.py --verify runs the same check."""
+    files = read_folder(_FOLDER)
+    if README not in files:
+        return  # test_readme_links_every_example_file_once_in_spec_order reports it
+    counts = folder_example_counts(_SPEC.read_text(encoding="utf-8"), files)
+    errors = readme_count_errors(files[README], counts)
+    assert not errors, "\n".join(errors)
 
 
 # ---------------------------------------------------------------------------
@@ -757,6 +771,69 @@ def test_rule_slugs_are_in_order_of_first_appearance() -> None:
 def test_readme_link_rule(readme: str, ok: bool) -> None:
     expected = ["node-declaration", "supersession"]
     assert (_readme_links(readme) == expected) is ok
+
+
+_COUNTS = {"node-declaration": 1, "supersession": 3, "nested-typed-citation": 0}
+
+
+@pytest.mark.parametrize(
+    ("readme", "errors"),
+    [
+        (
+            "- [a](node-declaration.md) (1 more example)\n"
+            "- [b](supersession.md) (3 more examples)\n"
+            "- [c](nested-typed-citation.md) (0 more examples)\n",
+            [],
+        ),
+        (
+            "- [b](supersession.md) (2 more examples)\n",
+            ["README.md: supersession.md says (2 more examples), the file has 3; write (3 more examples)"],
+        ),
+        (
+            "- [b](supersession.md)\n",
+            ["README.md: supersession.md has no count; add (3 more examples) after the link"],
+        ),
+        (
+            "- [a](node-declaration.md) (1 more examples)\n",
+            [
+                "README.md: node-declaration.md says (1 more examples), the file has 1; "
+                "write (1 more example)"
+            ],
+        ),
+        (
+            "- [b](supersession.md) (3 more example)\n",
+            ["README.md: supersession.md says (3 more example), the file has 3; write (3 more examples)"],
+        ),
+        (
+            "- [c](nested-typed-citation.md) (0 more example)\n",
+            [
+                "README.md: nested-typed-citation.md says (0 more example), the file has 0; "
+                "write (0 more examples)"
+            ],
+        ),
+        (
+            "- [d](alias-resolution.md) (2 more examples)\n",
+            ["README.md: alias-resolution.md is listed, but there is no such file"],
+        ),
+        (
+            "- [Argument (`storage.md`)](node-declaration.md) (1 more example)\n",
+            [],  # a file name in the link text is no entry
+        ),
+    ],
+    ids=["ok", "stale", "missing", "singular-as-plural", "plural-as-singular", "zero", "no-file", "link-text"],
+)
+def test_readme_count_rule(readme: str, errors: list[str]) -> None:
+    assert readme_count_errors(readme, _COUNTS) == errors
+
+
+def test_folder_example_counts_count_each_file_and_skip_the_readme() -> None:
+    group = _IN + f"\n```json expected\n{_NODE}\n```\n"
+    files = {
+        "supersession.md": _file() + "\n" + group,
+        "nested-typed-citation.md": _file("nested-typed-citation", body=""),
+        README: "# Examples\n\n- [b](supersession.md) (2 more examples)\n",
+    }
+    assert folder_example_counts(_SPEC_TEXT, files) == {"supersession": 2, "nested-typed-citation": 0}
 
 
 def test_the_folder_may_be_absent_or_hold_only_a_readme(tmp_path: Path) -> None:

@@ -516,6 +516,42 @@ def read_folder(folder: Path) -> dict[str, str]:
     return {p.name: p.read_text(encoding="utf-8") for p in sorted(folder.glob("*.md"))}
 
 
+def folder_example_counts(spec_text: str, folder_files: dict[str, str]) -> dict[str, int]:
+    """Slug to the number of example groups in `<slug>.md`, for each folder file."""
+    slugs = set(rule_slugs(spec_text))
+    return {
+        name[:-3]: len(read_folder_file(name, text, slugs))
+        for name, text in folder_files.items()
+        if name != README
+    }
+
+
+# A README entry: the link to `<slug>.md`, then its count note when it has one.
+_README_ENTRY = re.compile(r"\(([a-z0-9-]+)\.md\)(?: +\((\d+) more (examples?)\))?")
+
+
+def readme_count_errors(readme: str, counts: dict[str, int]) -> list[str]:
+    """One message per README entry whose count note is missing, wrong, or of the
+    wrong number: `(1 more example)`, but `(N more examples)` for any other N.
+    `counts` is folder_example_counts()."""
+    errors: list[str] = []
+    for m in _README_ENTRY.finditer(readme):
+        slug, declared, noun = m.groups()
+        if slug not in counts:
+            errors.append(f"{README}: {slug}.md is listed, but there is no such file")
+            continue
+        n = counts[slug]
+        expected = f"({n} more example{'' if n == 1 else 's'})"
+        if declared is None:
+            errors.append(f"{README}: {slug}.md has no count; add {expected} after the link")
+        elif f"({declared} more {noun})" != expected:
+            errors.append(
+                f"{README}: {slug}.md says ({declared} more {noun}), "
+                f"the file has {n}; write {expected}"
+            )
+    return errors
+
+
 def read_repo(root: Path) -> list[Example]:
     """Every example of the repository at `root`."""
     spec = (root / SPEC_PATH).read_text(encoding="utf-8")
