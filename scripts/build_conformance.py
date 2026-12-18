@@ -6,6 +6,9 @@ Run from the project root:
     python3 scripts/build_conformance.py           # regenerate
     python3 scripts/build_conformance.py --verify  # exit 1 if stale
 
+Both modes also check the example counts of docs/conformance/README.md and
+exit 1 when one is stale (the JSON is still written without --verify).
+
 Format: local_docs/conformance/format.md section 5. The file is language-neutral:
 an implementation in any language reads it, runs each entry and compares the
 result with `expected` (all defaults filled in). `optional_keys` lists the keys
@@ -23,7 +26,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from conformance_reader import SpecFormatError, read_all, read_folder  # noqa: E402
+from conformance_reader import (  # noqa: E402
+    README,
+    SpecFormatError,
+    folder_example_counts,
+    read_all,
+    read_folder,
+    readme_count_errors,
+)
 
 ROOT = Path(__file__).parent.parent
 SPEC = ROOT / "docs" / "specification.md"
@@ -63,27 +73,36 @@ def build(spec_text: str | None = None, folder_files: dict[str, str] | None = No
     return json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
+def readme_errors() -> list[str]:
+    """The stale example counts of docs/conformance/README.md."""
+    files = read_folder(FOLDER)
+    counts = folder_example_counts(SPEC.read_text(encoding="utf-8"), files)
+    return readme_count_errors(files.get(README, ""), counts)
+
+
 def main(argv: list[str]) -> int:
     verify = "--verify" in argv
     try:
         text = build()
+        errors = readme_errors()
     except SpecFormatError as e:
         print(str(e), file=sys.stderr)
         return 1
     if verify:
         current = OUT.read_text(encoding="utf-8") if OUT.exists() else None
         if current != text:
-            print(
+            errors.insert(
+                0,
                 "tests/conformance/spec_examples.json is stale - run: "
                 "python3 scripts/build_conformance.py",
-                file=sys.stderr,
             )
-            return 1
-        return 0
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(text, encoding="utf-8")
-    print(f"wrote {OUT.relative_to(ROOT)}")
-    return 0
+    else:
+        OUT.parent.mkdir(parents=True, exist_ok=True)
+        OUT.write_text(text, encoding="utf-8")
+        print(f"wrote {OUT.relative_to(ROOT)}")
+    for error in errors:
+        print(error, file=sys.stderr)
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":
