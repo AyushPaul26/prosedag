@@ -24,7 +24,7 @@ Each entry counts the examples in the file, besides the one in the spec.
 - [F6 [`cross-boundary-edge`] - Cross-Boundary Edge](cross-boundary-edge.md) (3 more examples)
 - [F7 [`metadata-line`] - Metadata Line](metadata-line.md) (3 more examples)
 - [F8 [`ref-citation`] - Reference Citation](ref-citation.md) (16 more examples)
-- [S1 [`canonical-id`] - Canonical ID Construction](canonical-id.md) (9 more examples)
+- [S1 [`canonical-id`] - Canonical ID Construction](canonical-id.md) (10 more examples)
 - [S2 [`id-invariance`] - Invariance Guarantees](id-invariance.md) (3 more examples)
 - [S3 [`alias-resolution`] - Aliases](alias-resolution.md) (8 more examples)
 - [S4 [`header-grammar`] - Node Declaration Header Grammar (Forms F1 [node-declaration] & F2 [qualified-declaration])](header-grammar.md) (54 more examples)

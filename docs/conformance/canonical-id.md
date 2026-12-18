@@ -168,3 +168,18 @@ Only a slug longer than 64 characters is cut: each slug has one hyphen, at index
   "check": ["E_ORPHAN_NODE", "E_ORPHAN_NODE", "E_ORPHAN_NODE"]
 }
 ```
+
+The hash is over the NFKC text, not the text as written: full-width `＋＋＋` (U+FF0B) is `+++` after NFKC, so it gets the ID of `+++` above, and its topic stays as written (S1 [canonical-id], steps 1 and 4).
+
+```markdown
+**Claim (＋＋＋):** body.
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:u-29f5099b": {"type": "Claim", "topic": "＋＋＋", "line": 1}
+  },
+  "check": ["E_ORPHAN_NODE"]
+}
+```
