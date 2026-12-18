@@ -15,11 +15,15 @@ package directory) and checks they cover every prosedag/**/*.json.
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 
 import pytest
 
-tomllib = pytest.importorskip("tomllib")
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # tomli is a dev dependency (pyproject.toml)
+    import tomli as tomllib
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _PACKAGE = "prosedag"
