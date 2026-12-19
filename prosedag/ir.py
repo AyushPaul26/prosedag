@@ -35,7 +35,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Container
+from collections.abc import Callable, Container, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path as _Path
 from typing import Any
@@ -361,36 +361,51 @@ def _name_owners(ir: GraphIR) -> dict[str, set[str]]:
 
 
 def _provenance_mismatch(
-    ir: GraphIR, nid: str, file_spec: str | None
+    ir: GraphIR, nid: str, file_spec: str | None, root_paths: Mapping[str, str]
 ) -> tuple[str, str] | None:
-    """(cited_file, actual_file) when file_spec names the wrong file, else None."""
+    """(cited_file, actual_file) when file_spec names the wrong file, else None.
+
+    file_spec is matched against root_paths[source_file], the file's path from the
+    workspace root, when root_paths has it, else against source_file itself
+    (EC6 [file-qualified-citation]); actual_file is source_file as recorded.
+    """
     attr = _attrs(ir).get(nid)
     actual = attr.source_file if attr else ""
-    if not file_spec or not actual or _provenance_matches(file_spec, actual):
+    if not file_spec or not actual:
+        return None
+    if _provenance_matches(file_spec, root_paths.get(actual, actual)):
         return None
     return file_spec, actual
 
 
-def resolve_target(ir: GraphIR, target: str) -> str | None:
+def resolve_target(
+    ir: GraphIR, target: str, *, root_paths: Mapping[str, str] | None = None
+) -> str | None:
     """The declared node a target ('@id', '@ALIAS' or 'file.md#@id') names, else None.
 
-    Same resolution as validate_workspace: an unknown or ambiguous name,
-    or a file qualifier that names the wrong file, resolves to nothing. Edge
-    endpoints that engine.build() auto-creates are never declared.
+    Same resolution as validate_workspace, root_paths included: an unknown or
+    ambiguous name, or a file qualifier that names the wrong file, resolves to
+    nothing. Edge endpoints that engine.build() auto-creates are never declared.
     A declared name binds whole, before any '#' split.
     """
-    return target_resolver(ir)(target)
+    return target_resolver(ir, root_paths=root_paths)(target)
 
 
-def target_resolver(ir: GraphIR) -> Callable[[str], str | None]:
-    """resolve_target for one IR, its name owners computed once: for many targets."""
+def target_resolver(
+    ir: GraphIR, *, root_paths: Mapping[str, str] | None = None
+) -> Callable[[str], str | None]:
+    """resolve_target for one IR, its name owners computed once: for many targets.
+
+    root_paths is validate_workspace's (None: file parts match source_file as
+    recorded)."""
     owners = _name_owners(ir)
     unique = _unique_owners(owners)
+    paths = root_paths or {}
 
     def resolve(target: str) -> str | None:
         file_spec, name = _split_named(owners, target)
         nid = unique.get(name)
-        if nid is None or _provenance_mismatch(ir, nid, file_spec):
+        if nid is None or _provenance_mismatch(ir, nid, file_spec, paths):
             return None
         return nid
 
@@ -479,7 +494,10 @@ def bind_targets(ir: GraphIR) -> GraphIR:
 
 
 def _edge_provenance_mismatches(
-    ir: GraphIR, owners: Container[str], resolver: dict[str, str]
+    ir: GraphIR,
+    owners: Container[str],
+    resolver: dict[str, str],
+    root_paths: Mapping[str, str],
 ) -> list[tuple[str, str, str, str]]:
     """The provenance mismatches of the edges that no refs site reports.
 
@@ -500,13 +518,15 @@ def _edge_provenance_mismatches(
         u_name = _split_named(owners, u)[1]
         file_spec, v_name = _split_named(owners, v)
         v_id = resolver.get(v_name)
-        mismatch = _provenance_mismatch(ir, v_id, file_spec) if v_id else None
+        mismatch = _provenance_mismatch(ir, v_id, file_spec, root_paths) if v_id else None
         if v_id and mismatch:
             found.append((v_id, *mismatch, f"edge:{resolver.get(u_name) or u.strip()}"))
     return found
 
 
-def validate_workspace(ir: GraphIR) -> ValidationResult:
+def validate_workspace(
+    ir: GraphIR, *, root_paths: Mapping[str, str] | None = None
+) -> ValidationResult:
     """Validate the edge and citation targets of a workspace IR.
 
     Checks:
@@ -526,7 +546,16 @@ def validate_workspace(ir: GraphIR) -> ValidationResult:
     EC5 [alias-citation], EC6 [file-qualified-citation], S16 [path-provenance]). ir is not modified, so a second call, or a call on
     bind_targets() output, reports the same findings except the provenance
     mismatches binding has dropped with the file qualifiers.
+
+    root_paths maps a source_file to the file's path from the workspace root (for
+    a single document, its file name): the name a file part is matched against
+    (EC6 [file-qualified-citation]). The CLI passes it (cli.query.root_relative_names),
+    so its findings do not depend on how the path was typed. A library caller
+    that leaves it None, or a source_file it does not map, gets the file part
+    matched against source_file as recorded, which depends on how the path was
+    given to parse().
     """
+    paths = root_paths or {}
     owners = _name_owners(ir)
     resolver = _unique_owners(owners)
     claimants = {name: sorted(ids) for name, ids in owners.items() if len(ids) > 1}
@@ -546,13 +575,13 @@ def validate_workspace(ir: GraphIR) -> ValidationResult:
             else:
                 dangling_cites[target] = sites
             continue
-        mismatch = _provenance_mismatch(ir, nid, file_spec)
+        mismatch = _provenance_mismatch(ir, nid, file_spec, paths)
         if mismatch:
             for ln, src in sites:
                 provenance_mismatches.append((nid, *mismatch, f"{src}:{ln}"))
 
     # --- edges (ir.edges) ---
-    provenance_mismatches.extend(_edge_provenance_mismatches(ir, owners, resolver))
+    provenance_mismatches.extend(_edge_provenance_mismatches(ir, owners, resolver, paths))
     # Each bound triple is one edge, classified once, as first written.
     # The triple is bind_targets()'s (_bound_edge), so both count the same edges.
     classified: set[tuple[str, str, str]] = set()

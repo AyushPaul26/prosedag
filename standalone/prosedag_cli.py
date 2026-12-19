@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Container
+from collections.abc import Callable, Container, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path as _Path
 from typing import Any
@@ -320,34 +320,49 @@ def _name_owners(ir: GraphIR) -> dict[str, set[str]]:
     return owners
 
 def _provenance_mismatch(
-    ir: GraphIR, nid: str, file_spec: str | None
+    ir: GraphIR, nid: str, file_spec: str | None, root_paths: Mapping[str, str]
 ) -> tuple[str, str] | None:
-    """(cited_file, actual_file) when file_spec names the wrong file, else None."""
+    """(cited_file, actual_file) when file_spec names the wrong file, else None.
+
+    file_spec is matched against root_paths[source_file], the file's path from the
+    workspace root, when root_paths has it, else against source_file itself
+    (EC6 [file-qualified-citation]); actual_file is source_file as recorded.
+    """
     attr = _attrs(ir).get(nid)
     actual = attr.source_file if attr else ""
-    if not file_spec or not actual or _provenance_matches(file_spec, actual):
+    if not file_spec or not actual:
+        return None
+    if _provenance_matches(file_spec, root_paths.get(actual, actual)):
         return None
     return file_spec, actual
 
-def resolve_target(ir: GraphIR, target: str) -> str | None:
+def resolve_target(
+    ir: GraphIR, target: str, *, root_paths: Mapping[str, str] | None = None
+) -> str | None:
     """The declared node a target ('@id', '@ALIAS' or 'file.md#@id') names, else None.
 
-    Same resolution as validate_workspace: an unknown or ambiguous name,
-    or a file qualifier that names the wrong file, resolves to nothing. Edge
-    endpoints that engine.build() auto-creates are never declared.
+    Same resolution as validate_workspace, root_paths included: an unknown or
+    ambiguous name, or a file qualifier that names the wrong file, resolves to
+    nothing. Edge endpoints that engine.build() auto-creates are never declared.
     A declared name binds whole, before any '#' split.
     """
-    return target_resolver(ir)(target)
+    return target_resolver(ir, root_paths=root_paths)(target)
 
-def target_resolver(ir: GraphIR) -> Callable[[str], str | None]:
-    """resolve_target for one IR, its name owners computed once: for many targets."""
+def target_resolver(
+    ir: GraphIR, *, root_paths: Mapping[str, str] | None = None
+) -> Callable[[str], str | None]:
+    """resolve_target for one IR, its name owners computed once: for many targets.
+
+    root_paths is validate_workspace's (None: file parts match source_file as
+    recorded)."""
     owners = _name_owners(ir)
     unique = _unique_owners(owners)
+    paths = root_paths or {}
 
     def resolve(target: str) -> str | None:
         file_spec, name = _split_named(owners, target)
         nid = unique.get(name)
-        if nid is None or _provenance_mismatch(ir, nid, file_spec):
+        if nid is None or _provenance_mismatch(ir, nid, file_spec, paths):
             return None
         return nid
 
@@ -429,7 +444,10 @@ def bind_targets(ir: GraphIR) -> GraphIR:
     )
 
 def _edge_provenance_mismatches(
-    ir: GraphIR, owners: Container[str], resolver: dict[str, str]
+    ir: GraphIR,
+    owners: Container[str],
+    resolver: dict[str, str],
+    root_paths: Mapping[str, str],
 ) -> list[tuple[str, str, str, str]]:
     """The provenance mismatches of the edges that no refs site reports.
 
@@ -450,12 +468,14 @@ def _edge_provenance_mismatches(
         u_name = _split_named(owners, u)[1]
         file_spec, v_name = _split_named(owners, v)
         v_id = resolver.get(v_name)
-        mismatch = _provenance_mismatch(ir, v_id, file_spec) if v_id else None
+        mismatch = _provenance_mismatch(ir, v_id, file_spec, root_paths) if v_id else None
         if v_id and mismatch:
             found.append((v_id, *mismatch, f"edge:{resolver.get(u_name) or u.strip()}"))
     return found
 
-def validate_workspace(ir: GraphIR) -> ValidationResult:
+def validate_workspace(
+    ir: GraphIR, *, root_paths: Mapping[str, str] | None = None
+) -> ValidationResult:
     """Validate the edge and citation targets of a workspace IR.
 
     Checks:
@@ -475,7 +495,16 @@ def validate_workspace(ir: GraphIR) -> ValidationResult:
     EC5 [alias-citation], EC6 [file-qualified-citation], S16 [path-provenance]). ir is not modified, so a second call, or a call on
     bind_targets() output, reports the same findings except the provenance
     mismatches binding has dropped with the file qualifiers.
+
+    root_paths maps a source_file to the file's path from the workspace root (for
+    a single document, its file name): the name a file part is matched against
+    (EC6 [file-qualified-citation]). The CLI passes it (cli.query.root_relative_names),
+    so its findings do not depend on how the path was typed. A library caller
+    that leaves it None, or a source_file it does not map, gets the file part
+    matched against source_file as recorded, which depends on how the path was
+    given to parse().
     """
+    paths = root_paths or {}
     owners = _name_owners(ir)
     resolver = _unique_owners(owners)
     claimants = {name: sorted(ids) for name, ids in owners.items() if len(ids) > 1}
@@ -495,13 +524,13 @@ def validate_workspace(ir: GraphIR) -> ValidationResult:
             else:
                 dangling_cites[target] = sites
             continue
-        mismatch = _provenance_mismatch(ir, nid, file_spec)
+        mismatch = _provenance_mismatch(ir, nid, file_spec, paths)
         if mismatch:
             for ln, src in sites:
                 provenance_mismatches.append((nid, *mismatch, f"{src}:{ln}"))
 
     # --- edges (ir.edges) ---
-    provenance_mismatches.extend(_edge_provenance_mismatches(ir, owners, resolver))
+    provenance_mismatches.extend(_edge_provenance_mismatches(ir, owners, resolver, paths))
     # Each bound triple is one edge, classified once, as first written.
     # The triple is bind_targets()'s (_bound_edge), so both count the same edges.
     classified: set[tuple[str, str, str]] = set()
@@ -4929,7 +4958,7 @@ import os
 import stat
 import sys
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -5085,6 +5114,9 @@ class _Workspace:
     config: Any  # what the parser received: see _parser_config
     # The citation index as parsed, each target as written (ir.refs is bound).
     written_refs: dict[str, list[tuple[int, str]]]
+    # root_relative_names(): each file's path as given to the parser → the name a
+    # file part is matched against (EC6 [file-qualified-citation]).
+    root_paths: dict[str, str]
 
 def _parser_config(args: argparse.Namespace) -> Any:
     """The config for the parser. The default parser gets the loaded config, read
@@ -5125,14 +5157,30 @@ def _load_parser(args: argparse.Namespace) -> Any:
         )
     return parser_mod
 
-def compile_ir(ir: GraphIR) -> tuple[GraphIR, ValidationResult, Graph]:
+def root_relative_names(document: str, files: list[Path]) -> dict[str, str]:
+    """Each file's path as given to the parser → the name a file part is matched
+    against (EC6 [file-qualified-citation]): its path from the workspace root
+    *document*, or, for a single document (files == [Path(document)]), its file
+    name. Never the path as typed, so findings do not depend on the working
+    directory. The keys are the paths _compile passes to parse(): *document*
+    itself for a single document, str(f) for each workspace file.
+    """
+    root = Path(document)
+    if files == [root]:
+        return {document: root.name}
+    return {str(f): f.relative_to(root).as_posix() for f in files}
+
+def compile_ir(
+    ir: GraphIR, *, root_paths: Mapping[str, str]
+) -> tuple[GraphIR, ValidationResult, Graph]:
     """Validate, bind and build parsed IR: the graph every command reads.
 
-    Returns the bound IR, the findings and the DAG. The test harness
+    Returns the bound IR, the findings and the DAG. root_paths is
+    validate_workspace's, from root_relative_names(). The test harness
     (tests/harness.py) builds graphs through this too.
     """
     # Validate, then bind file-qualified and alias targets (S16 [path-provenance], EC6 [file-qualified-citation])
-    result = validate_workspace(ir)
+    result = validate_workspace(ir, root_paths=root_paths)
     ir = bind_targets(ir)
     dag = build(ir)
     return ir, result, dag
@@ -5185,9 +5233,10 @@ def _compile(args: argparse.Namespace) -> _Workspace:
         files = [target]
         ir = _parse_document(parser_mod, args.document, config, default)
 
+    root_paths = root_relative_names(args.document, files)
     written_refs = {t: list(sites) for t, sites in _refs(ir).items()}
-    ir, result, dag = compile_ir(ir)
-    return _Workspace(target, files, ir, result, dag, config, written_refs)
+    ir, result, dag = compile_ir(ir, root_paths=root_paths)
+    return _Workspace(target, files, ir, result, dag, config, written_refs, root_paths)
 
 # ---------------------------------------------------------------------------
 # Commands — each returns the exit code
@@ -5288,11 +5337,12 @@ def _lint_warnings(args: argparse.Namespace, ws: _Workspace, codes: set[str]) ->
 def _finding(code: str, category: str, message: str, **detail: Any) -> dict[str, Any]:
     return {"code": code, "category": category, "message": message, **detail}
 
-def _file_compiled(file_spec: str, files: list[Path]) -> bool:
-    """True when a compiled file matches the 'file.md#' qualifier file_spec."""
-    return any(_provenance_matches(file_spec, str(f)) for f in files)
+def _file_compiled(file_spec: str, names: Collection[str]) -> bool:
+    """True when the 'file.md#' qualifier file_spec names a compiled file; names
+    are the files' paths from the workspace root (_Workspace.root_paths)."""
+    return any(_provenance_matches(file_spec, name) for name in names)
 
-def _target_not_found(target: str, files: list[Path]) -> str:
+def _target_not_found(target: str, names: Collection[str]) -> str:
     """The code for a target that names no declared node (EC6 [file-qualified-citation]).
 
     E_TARGET_NOT_FOUND for a bare target. For 'file.md#@id': E_FILE_NOT_FOUND
@@ -5301,17 +5351,17 @@ def _target_not_found(target: str, files: list[Path]) -> str:
     file_spec, _ = _split_target(target)
     if file_spec is None:
         return "E_TARGET_NOT_FOUND"
-    if _file_compiled(file_spec, files):
+    if _file_compiled(file_spec, names):
         return "E_TARGET_NOT_FOUND_IN_FILE"
     return "E_FILE_NOT_FOUND"
 
-def _provenance_code(cited_file: str, files: list[Path]) -> str:
+def _provenance_code(cited_file: str, names: Collection[str]) -> str:
     """The code for a node cited in the wrong file (EC6 [file-qualified-citation]).
 
     E_FILE_NOT_FOUND when no compiled file matches the qualifier: item 1
     comes before item 3. Else E_PROVENANCE_MISMATCH.
     """
-    if _file_compiled(cited_file, files):
+    if _file_compiled(cited_file, names):
         return "E_PROVENANCE_MISMATCH"
     return "E_FILE_NOT_FOUND"
 
@@ -5322,13 +5372,13 @@ def _written_targets(result: ValidationResult) -> list[list[str]]:
         return result.dangling_edge_targets
     return [[v] for _, v, _ in result.dangling_edges]
 
-def _codes_of(targets: list[str], files: list[Path]) -> list[tuple[str, str]]:
+def _codes_of(targets: list[str], names: Collection[str]) -> list[tuple[str, str]]:
     """(code, first written target with that code): one finding per distinct code of
     one dangling edge, so no code hides another and the order of the copies does
     not matter (section 7)."""
     seen: dict[str, str] = {}
     for v in targets:
-        seen.setdefault(_target_not_found(v, files), v)
+        seen.setdefault(_target_not_found(v, names), v)
     return list(seen.items())
 
 def _orphan_edge_messages(result: ValidationResult) -> list[str]:
@@ -5418,14 +5468,14 @@ def _check_findings(
         for (u, _, rel), targets in zip(
             result.dangling_edges, _written_targets(result), strict=True
         )
-        for code, v in _codes_of(targets, ws.files)
+        for code, v in _codes_of(targets, ws.root_paths.values())
     ]
     # Untyped citations only: a typed one is the dangling_edges finding above, or,
     # with no source node, the E_ORPHAN_EDGE one (section 7, EC1 [root-level-citation]).
     if len(ws.files) > 1:
         findings += [
             _finding(
-                code=_target_not_found(t, ws.files),
+                code=_target_not_found(t, ws.root_paths.values()),
                 category="dangling_refs",
                 message=f"Citation target '{t}' not found",
                 target=t,
@@ -5445,7 +5495,7 @@ def _check_findings(
     ]
     findings += [
         _finding(
-            code=_provenance_code(cf, ws.files),
+            code=_provenance_code(cf, ws.root_paths.values()),
             category="provenance_mismatches",
             message=f"'{nid}' cited in '{cf}' but defined in '{af}'",
             node=nid,
@@ -5711,7 +5761,7 @@ def _citations(ws: _Workspace) -> list[dict[str, Any]]:
     resolves to (resolve_target's rule: None when the target is unknown, an
     ambiguous alias, or file-qualified with the wrong file) and that node's
     declaration. Ordered by file, line, source and target."""
-    resolve = target_resolver(ws.ir)
+    resolve = target_resolver(ws.ir, root_paths=ws.root_paths)
     out: list[dict[str, Any]] = []
     for target, sites in ws.written_refs.items():
         resolved = resolve(target)
@@ -5768,7 +5818,7 @@ def _cmd_refs(args: argparse.Namespace, ws: _Workspace) -> int:
 
 def _query_node(args: argparse.Namespace, ws: _Workspace) -> str:
     """The declared node the argument names, through the workspace resolver."""
-    canonical_id = resolve_target(ws.ir, args.node_id)
+    canonical_id = resolve_target(ws.ir, args.node_id, root_paths=ws.root_paths)
     if canonical_id is None:
         sys.exit(f"Error: node '{args.node_id}' not found in graph")
     return canonical_id
