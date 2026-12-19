@@ -316,6 +316,7 @@ For a fixed input and config, every command's stdout must be identical across pr
 | P8 determinism | `tests/test_cli_os_boundaries.py::test_output_is_seed_independent` (`chain`, `check`, `cycles`, `edges`, `refs`, `export` and `lint` under several `PYTHONHASHSEED` values, both runners; `ancestors` and `descendants` not covered) | Enforced for the commands it runs |
 | R12 rule / spec slug citations | `tests/meta/test_spec_slug_consistency.py` (T3) | Enforced |
 | R12 retired identifiers and terms | `tests/meta/test_retired_terms.py` (T1) | Enforced |
+| P2 exit code matches listed findings | `tests/meta/test_spec_conformance.py`: `run_example`'s exit-code check (every conformance example, both runners) and `test_check_exit_code_canary`; `tests/test_cli_contract.py::test_check_strict_metadata_exits_1_for_either_kind_alone` | Enforced (the conformance format passes no `--strict-*` flag) |
 | P2 / P4 doc examples parse | `tests/meta/test_doc_examples.py` (T2) | Enforced |
 | P4 / P7 diagnostic code parity | `tests/meta/test_diagnostic_code_parity.py` (T4) | Enforced |
 | R7 config schema and coherence | `tests/meta/test_config_schema.py` (T5) | Enforced |

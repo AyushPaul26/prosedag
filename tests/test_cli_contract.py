@@ -3417,6 +3417,29 @@ def test_check_strict_metadata_json_and_exit_codes(
 
 
 @pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
+@pytest.mark.parametrize(
+    ("meta_line", "code"),
+    [("> [meta: bogus] x", "E_UNKNOWN_METADATA_KEY"), ("> [meta: due] soon", "E_INVALID_METADATA_VALUE")],
+    ids=["only-unknown-key", "only-invalid-value"],
+)
+def test_check_strict_metadata_exits_1_for_either_kind_alone(
+    run: Callable[..., subprocess.CompletedProcess[str]], meta_line: str, code: str, tmp_path: Path
+) -> None:
+    """S19 [metadata-policy] item 6: each kind fails a strict run on its own. B cites A, so
+    no E_ORPHAN_NODE finding holds the exit at 1."""
+    ws = _meta_workspace(
+        tmp_path,
+        f"# D\n\n**Claim (A):** a.\n\n{meta_line}\n\n**Claim (B):** b. [-> @claim:a (supports)]\n",
+    )
+    plain = run("a.md", "check", "--json", cwd=ws)
+    assert plain.returncode == 0, plain.stdout + plain.stderr
+    assert json.loads(plain.stdout)["findings"] == []
+    strict = run("a.md", "check", "--json", "--strict-metadata", cwd=ws)
+    assert [f["code"] for f in json.loads(strict.stdout)["findings"]] == [code]
+    assert strict.returncode == 1, strict.stdout + strict.stderr
+
+
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_check_strict_metadata_text_lists_one_line_per_finding(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:

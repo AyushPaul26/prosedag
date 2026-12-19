@@ -17,7 +17,10 @@ its config (when given) passed through --config, so no graph_config.json of the
 repo is ever discovered.
 
 P2 [verdict-integrity]: expected outputs are written from the spec, never taken
-from a run of the product.
+from a run of the product. run_example also enforces P2 item 2 for every example
+on both runners: `check` exits 1 exactly when `check --json` lists a finding. The
+same check applies where tests/reference/test_reference_parser.py calls
+run_example.
 """
 
 from __future__ import annotations
@@ -74,6 +77,10 @@ _LINT_LINE = re.compile(r"^.*:\d+ \[([EWH]_[A-Z0-9_]+)\] ", re.MULTILINE)
 
 class RunnerError(Exception):
     """The runner could not produce a result (not a mismatch)."""
+
+
+class VerdictMismatchError(Exception):
+    """`check`'s exit code disagrees with the findings it lists (P2 [verdict-integrity])."""
 
 
 @dataclass
@@ -231,7 +238,15 @@ def run_example(
         }
         for nid in data["nodes"]
     }
-    checked = _json_out(call("check", "--json"), "check --json")
+    check_run = call("check", "--json")
+    checked = _json_out(check_run, "check --json")
+    # P2 [verdict-integrity] item 2: `check` exits 1 exactly when it lists a finding.
+    want_code = 1 if checked["findings"] else 0
+    if check_run.code != want_code:
+        raise VerdictMismatchError(
+            f"check --json exit {check_run.code}, but it lists "
+            f"{len(checked['findings'])} finding(s): want exit {want_code}"
+        )
     result: dict[str, Any] = {
         "nodes": nodes,
         "edges": sorted(([_source(u), v, rel] for u, v, rel in data["edges"]), key=edge_key),
@@ -299,6 +314,8 @@ def check_example(example: Example, runner: str, base: Path) -> str | None:
         got = run_example(example, runner, base)
     except RunnerError as e:
         return f"[{runner}] runner error: {e}"
+    except VerdictMismatchError as e:
+        return f"[{runner}] verdict mismatch: {e}"
     lines = diff(example.expected, got)
     if not lines:
         return None
@@ -452,6 +469,106 @@ def test_spec_conformance_canary(tmp_path: Path) -> None:
                 assert "nodes[@risk:map-size].line" in failure
             else:
                 assert failure is None, (runner, ex.id, failure)
+
+
+_ORPHAN = _group(
+    _md("**Goal (A):** x.\n"),
+    '{"nodes": {"@goal:a": {"type": "Goal", "topic": "A", "line": 1}}, "check": ["E_ORPHAN_NODE"]}',
+)
+
+
+@pytest.mark.parametrize("runner", sorted(RUNNERS))
+@pytest.mark.parametrize(
+    ("group", "forced", "needle"),
+    [
+        (_ORPHAN, 0, "check --json exit 0, but it lists 1 finding(s): want exit 1"),
+        (_group(_md(_DECISION), _DECISION_EXPECTED), 1, "check --json exit 1, but it lists 0 finding(s): want exit 0"),
+    ],
+    ids=["finding-exit-0", "clean-exit-1"],
+)
+def test_check_exit_code_canary(
+    runner: str, group: str, forced: int, needle: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A runner whose `check` exit code disagrees with the findings it lists fails the example."""
+    real = RUNNERS[runner]
+
+    def forced_check(argv: list[str], cwd: Path) -> Run:
+        got = real(argv, cwd)
+        return Run(forced, got.out, got.err) if "check" in argv else got
+
+    example = read_examples(group)[0]
+    assert check_example(example, runner, tmp_path / "real") is None
+    monkeypatch.setitem(RUNNERS, runner, forced_check)
+    failure = check_example(example, runner, tmp_path / "mutant")
+    assert failure is not None and f"[{runner}] verdict mismatch: {needle}" in failure, failure
+
+
+_FORM: dict[str, Any] = {
+    "nodes": {
+        "@goal:a": {"type": "Goal", "topic": "A", "line": 1},
+        "@goal:b": {"type": "Goal", "topic": "B", "line": 3},
+    },
+    "edges": [["@goal:b", "@goal:a", "supports"]],
+    "refs": {"@goal:a": [[3, "@goal:b"]]},
+    "check": ["E_ORPHAN_NODE"],
+    "lint": ["W_MALFORMED_EDGE"],
+}
+
+
+def test_diff_of_an_unchanged_normal_form_is_empty() -> None:
+    assert diff(_FORM, dict(_FORM)) == []
+    assert diff({"fatal": "E_A"}, {"fatal": "E_A"}) == []
+
+
+@pytest.mark.parametrize(
+    ("changed", "needle"),
+    [
+        ({"nodes": {**_FORM["nodes"], "@goal:a": {"type": "Goal", "topic": "A", "line": 2}}}, "nodes[@goal:a].line"),
+        ({"nodes": {"@goal:a": _FORM["nodes"]["@goal:a"]}}, "nodes[@goal:b]"),
+        ({"nodes": {**_FORM["nodes"], "@goal:z": _FORM["nodes"]["@goal:a"]}}, "nodes[@goal:z]"),
+        ({"edges": [["@goal:b", "@goal:a", "refutes"]]}, "edges"),
+        ({"edges": []}, "edges"),
+        ({"edges": [*_FORM["edges"], ["@goal:a", "@goal:b", "supports"]]}, "edges"),
+        ({"refs": {"@goal:a": [[4, "@goal:b"]]}}, "refs[@goal:a]"),
+        ({"refs": {"@goal:a": [[3, None]]}}, "refs[@goal:a]"),
+        ({"refs": {"@goal:b": [[3, "@goal:b"]]}}, "refs[@goal:b]"),
+        ({"check": ["E_CYCLE"]}, "check"),
+        ({"check": []}, "check"),
+        ({"check": ["E_ORPHAN_NODE", "E_CYCLE"]}, "check"),
+        ({"lint": ["W_MISALIGNED_INDENT"]}, "lint"),
+        ({"lint": []}, "lint"),
+        ({"lint": ["W_MALFORMED_EDGE", "W_MISALIGNED_INDENT"]}, "lint"),
+        ({"lint": None}, "lint"),
+    ],
+    ids=[
+        "node-field",
+        "missing-node",
+        "extra-node",
+        "edge-relation",
+        "missing-edge",
+        "extra-edge",
+        "ref-line",
+        "ref-source",
+        "ref-target",
+        "check-code",
+        "check-missing",
+        "check-extra",
+        "lint-code",
+        "lint-missing",
+        "lint-extra",
+        "key-absent",
+    ],
+)
+def test_diff_canary_sees_each_compared_key(changed: dict[str, Any], needle: str) -> None:
+    """diff() sees a one-value change in every key of the normal form, not only nodes[].line."""
+    got = {k: v for k, v in {**_FORM, **changed}.items() if v is not None}
+    lines = diff(_FORM, got)
+    assert any(ln.strip().startswith(needle) for ln in lines), lines
+
+
+def test_diff_canary_sees_a_changed_fatal_code() -> None:
+    lines = diff({"fatal": "E_A"}, {"fatal": "E_B"})
+    assert any(ln.strip().startswith("fatal") for ln in lines), lines
 
 
 def test_ids_follow_the_nearest_rule_heading() -> None:
