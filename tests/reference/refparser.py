@@ -343,7 +343,42 @@ EDGE_RE = re.compile(
 META_RE = re.compile(r"\[meta:\s*([a-z][a-z0-9_-]*)\]\s*(\S(?:.*\S)?)\s*")
 
 
-def edge_lines(content: str, first_line: int, src_lines: list, bq_depth: int, meta: bool = False):
+BREAK_PROBE = "\ue003"  # marks the start of one line of a paragraph [inert-inline-lines]
+
+
+def _inline_shape(src: str, md: MarkdownIt, env: dict) -> tuple[list, list]:
+    """(children, types of the children that are not text) of an inline parse."""
+    children = md.parseInline(src, dict(env))[0].children or []
+    return children, [t.type for t in children if t.type not in ("text", "text_special")]
+
+
+def starts_in_inert(content: str, n: int, md: MarkdownIt, env: dict) -> bool:
+    """Whether line n (from 1) of a paragraph is an inert line (S7 [edge-block-grammar]): it
+    starts inside an inert part of the inline prose stream (S6 [citation-grammar] *Inert*:
+    a code span, an image, inline HTML, or a link's parenthesised part or reference
+    label; FR6 [code-fence-isolation] rules 2 and 4), so the newline before it is part of
+    that construct, not a line break of the prose.
+
+    A probe goes right after that newline, after the line's leading whitespace, and the
+    newline stays. Inside such a construct the probe is content, and the parse keeps its
+    shape (the same tokens that are not text). After a line break the probe starts a
+    line of prose and lands in text (a backslash escape's `text_special` included), or
+    the shape changes. The probe holds no whitespace, so it ends no destination, title
+    or attribute that the line continues. `env` is the block parse's, so reference
+    links and images resolve as there. [inert-inline-lines]"""
+    lines = content.split("\n")
+    line = lines[n]
+    indent = line[: len(line) - len(line.lstrip())]
+    probed_line = indent + BREAK_PROBE + line[len(indent):]
+    probe = "\n".join(lines[:n] + [probed_line] + lines[n + 1:])
+    _, shape = _inline_shape(content, md, env)
+    probed, probed_shape = _inline_shape(probe, md, env)
+    in_text = any(t.type in ("text", "text_special") and BREAK_PROBE in t.content for t in probed)
+    return not in_text and probed_shape == shape
+
+
+def edge_lines(content: str, first_line: int, src_lines: list, bq_depth: int, md: MarkdownIt,
+               env: dict, meta: bool = False):
     """F6 lines of a blockquote paragraph: own `>` per blockquote level, then the grammar.
     With meta=True, the F7 lines instead: (line, key, value). [node metadata]"""
     for i, text in enumerate(content.split("\n")):
@@ -353,6 +388,8 @@ def edge_lines(content: str, first_line: int, src_lines: list, bq_depth: int, me
         prefix = raw[: len(raw) - len(tail)] if raw.endswith(tail) else raw
         if prefix.count(">") < bq_depth:
             continue  # lazy continuation line
+        if i and text.lstrip().startswith(("[edge:", "[meta:")) and starts_in_inert(content, i, md, env):
+            continue  # literal text inside an inline construct [inert-inline-lines]
         if meta:  # S18 [metadata-grammar]: same lines as F6, value as written [node metadata]
             mm = META_RE.fullmatch(text.lstrip())
             if mm:
@@ -481,7 +518,8 @@ class FileResult:
 def walk_file(path: str, text: str, md: MarkdownIt, types) -> FileResult:  # noqa: C901
     text = blank_frontmatter(text)
     src_lines = text.split("\n")
-    tokens = md.parse(text)
+    env: dict = {}  # the link reference definitions, for edge_lines [inert-inline-lines]
+    tokens = md.parse(text, env)
     res = FileResult()
     scope = ScopeStack()
     container: list = []   # "blockquote" / "list_item" / "bullet_list" / "ordered_list"
@@ -513,14 +551,14 @@ def walk_file(path: str, text: str, md: MarkdownIt, types) -> FileResult:  # noq
         meta_found = []
         if is_paragraph and container and container[-1] == "blockquote":
             meta_found = list(edge_lines(inl.content, source_line, src_lines,
-                                         bq_depth_now(), meta=True))
+                                         bq_depth_now(), md, env, meta=True))
         meta_at = {m[0] for m in meta_found}
         for cit in scan_citations(inl.children or [], source_line, inl.content):
             if cit.line in meta_at:
                 continue
             res.cites.append(CiteRec(path, cit.line, source, cit.path, cit.target, cit.relation))
         if is_paragraph and container and container[-1] == "blockquote":  # S7: a paragraph in a blockquote
-            for line, rel, fpath, tid in edge_lines(inl.content, source_line, src_lines, bq_depth_now()):
+            for line, rel, fpath, tid in edge_lines(inl.content, source_line, src_lines, bq_depth_now(), md, env):
                 res.cites.append(CiteRec(path, line, source, fpath, tid, rel, True))
             # S18 [metadata-grammar]: F7 lines set metadata on the F6-source node; first value
             # of a key is kept; no source node: nothing is set. [node metadata]

@@ -49,7 +49,7 @@ Each entry counts the examples in the file, besides the one in the spec.
 - [FR3 [`cross-file-resolution`] - Cross-file resolution failure](cross-file-resolution.md) (6 more examples)
 - [FR4 [`invisible-breakage`] - Invisible breakage](invisible-breakage.md) (3 more examples)
 - [FR5 [`markdown-pattern-collision`] - Markdown pattern collision](markdown-pattern-collision.md) (2 more examples)
-- [FR6 [`code-fence-isolation`] - Code fence contamination](code-fence-isolation.md) (11 more examples)
+- [FR6 [`code-fence-isolation`] - Code fence contamination](code-fence-isolation.md) (24 more examples)
 - [EC1 [`root-level-citation`] - Root-Level Citations](root-level-citation.md) (9 more examples)
 - [EC2 [`nested-typed-citation`] - Nested Typed Citations](nested-typed-citation.md) (17 more examples)
 - [EC3 [`multi-target-citation`] - Multi-Target and Mixed-Relation Citations](multi-target-citation.md) (5 more examples)

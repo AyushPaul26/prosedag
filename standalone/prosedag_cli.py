@@ -1551,34 +1551,36 @@ def untyped_arrow_citations(prose: str) -> list[UntypedArrow]:
     return found
 
 def cross_edge_matches(
-    content: str, lazy: Collection[int] = ()
+    content: str, lazy: Collection[int] = (), inert: Collection[int] = ()
 ) -> list[tuple[int, re.Match[str]]]:
     """(line in content, match) per F6 [cross-boundary-edge] line of a paragraph (S7 [edge-block-grammar]).
 
     Each line matches on its own, so a valid edge line beside prose still counts.
     The prose lines are ignored here; the linter flags them. The line is
     counted from 0, like inline_tokens'. The lines in lazy (lazy_lines)
-    have fewer '>' than their blockquote depth and are not F6.
+    have fewer '>' than their blockquote depth and are not F6, nor are the lines
+    in inert (edge_meta_inert_lines), which start inside an inline construct.
     """
     found: list[tuple[int, re.Match[str]]] = []
     for n, line in enumerate(content.split("\n")):
         m = CROSS_EDGE_RE.match(line.strip())
-        if m is not None and n not in lazy:
+        if m is not None and n not in lazy and n not in inert:
             found.append((n, m))
     return found
 
 def meta_line_matches(
-    content: str, lazy: Collection[int] = ()
+    content: str, lazy: Collection[int] = (), inert: Collection[int] = ()
 ) -> list[tuple[int, re.Match[str]]]:
     """(line in content, match) per F7 [metadata-line] line of a paragraph (S18 [metadata-grammar]).
 
     The lines are the F6 [cross-boundary-edge] candidates: each stripped line matches
-    on its own, counted from 0, and the lines in lazy (lazy_lines) are not F7.
+    on its own, counted from 0, and the lines in lazy (lazy_lines) and in inert
+    (edge_meta_inert_lines) are not F7.
     """
     found: list[tuple[int, re.Match[str]]] = []
     for n, line in enumerate(content.split("\n")):
         m = META_LINE_RE.match(line.strip())
-        if m is not None and n not in lazy:
+        if m is not None and n not in lazy and n not in inert:
             found.append((n, m))
     return found
 
@@ -1881,6 +1883,30 @@ def inline_tokens(tok: Token, env: dict) -> list[Token]:
     carry no line.
     """
     return _PROSE_MD.parseInline(tok.content, dict(env))[0].children or []
+
+def edge_meta_inert_lines(tok: Token, env: dict) -> set[int]:
+    """The inert lines (S7 [edge-block-grammar]) of an inline, for the readers of its F6
+    [cross-boundary-edge] and F7 [metadata-line] lines; from 0, as cross_edge_matches counts.
+
+    An inert line starts inside a part S6 [citation-grammar] *Inert* lists (a code span,
+    inline HTML, an image, a link's parenthesised part or reference label): it is
+    literal text (FR6 [code-fence-isolation] rules 2 and 4), no F6 or F7 line. A break in
+    such a construct is in its token, so no softbreak or hardbreak begins the line. Link text
+    and emphasis are prose: a break in them is a break token, so their lines stay live.
+
+    The set is empty when no line starts with `[edge:` or `[meta:`, even if the inline
+    has inert lines: then no line is F6 or F7, and the linter's checks of the other
+    lines (a prose line beside a valid F6 or F7 line) have nothing to skip. Only those
+    readers may use it (`env` as for inline_tokens).
+    """
+    lines = tok.content.split("\n")
+    if not any(line.lstrip().startswith(("[edge:", "[meta:")) for line in lines):
+        return set()
+    starts = {0}
+    for c in inline_tokens(tok, env):
+        if c.type in ("softbreak", "hardbreak"):
+            starts.add(c.meta["line"] + 1)
+    return set(range(len(lines))) - starts
 
 def inline_prose(tok: Token, env: dict) -> str:
     """The inline prose stream that citations are scanned in (S6 [citation-grammar], FR6 [code-fence-isolation]).
@@ -2342,12 +2368,12 @@ class _DocumentWalker:
         src = self.scope.current_source_node() or f"{self.doc_path}:root"
         # F6 [cross-boundary-edge]: edge lines count only in a blockquote paragraph (S7
         # [edge-block-grammar]), each on a line with as many '>' as its depth; elsewhere
-        # the linter flags them.
-        edge_lines = (
-            cross_edge_matches(tok.content, lazy_lines(tok, self.src_lines))
-            if i in self.edge_inlines
-            else []
-        )
+        # the linter flags them. A line that starts inside an inline construct is
+        # literal text (FR6 [code-fence-isolation], edge_meta_inert_lines).
+        in_edge_block = i in self.edge_inlines
+        lazy = lazy_lines(tok, self.src_lines) if in_edge_block else set()
+        inert = edge_meta_inert_lines(tok, self.md_env) if in_edge_block else set()
+        edge_lines = cross_edge_matches(tok.content, lazy, inert) if in_edge_block else []
         for _, m26 in edge_lines:
             rel26, raw_tgt26 = m26.group(1), m26.group(2)
             ir.edges.append((src, raw_tgt26, rel26))
@@ -2355,11 +2381,7 @@ class _DocumentWalker:
             self.scope.record_explicit_edge(src, self.resolve(raw_tgt26))
         # F7 [metadata-line] (S18 [metadata-grammar]): the same lines as F6, on the node an
         # F6 edge on the line would come from; the first value of a key is kept.
-        meta_lines = (
-            meta_line_matches(tok.content, lazy_lines(tok, self.src_lines))
-            if i in self.edge_inlines
-            else []
-        )
+        meta_lines = meta_line_matches(tok.content, lazy, inert) if in_edge_block else []
         owner = self.scope.current_source_node()
         attr = self.declared.get(owner) if owner else None
         for n, mm in meta_lines:
@@ -2651,7 +2673,7 @@ def lint(doc_path: str, config: str | dict | None = None) -> list[LintWarning]:
     return lint_text(_read_document(path), cfg, file_path=str(path))
 
 def _edge_line_warnings(
-    tok: Token, lazy: set[int], src_lines: list[str], file_path: str
+    tok: Token, lazy: set[int], inert: set[int], src_lines: list[str], file_path: str
 ) -> list[LintWarning]:
     """F6 [cross-boundary-edge] checks for one blockquote paragraph (S7 [edge-block-grammar]).
 
@@ -2660,15 +2682,19 @@ def _edge_line_warnings(
     line beside a valid edge line: each line counts on its own, so the
     prose line gives no F6 edge (a citation on it still gives its edge) and the
     author should know. Each
-    warning names the line it is about, not the paragraph's first line.
+    warning names the line it is about, not the paragraph's first line. A line in
+    inert (edge_meta_inert_lines) is an inert line (S7 [edge-block-grammar]) and is
+    not checked.
     """
     warnings: list[LintWarning] = []
     first = tok.map[0] + 1 if tok.map else 1
     lines = [bline.strip() for bline in tok.content.split("\n")]
-    has_edge = bool(cross_edge_matches(tok.content, lazy))
+    has_edge = bool(cross_edge_matches(tok.content, lazy, inert))
     markers = quote_markers(tok, src_lines)
     for n, s in enumerate(lines):
         line_no = first + n
+        if n in inert:
+            continue
         if not s.startswith("[edge:"):
             # A line that starts with `[meta:` is F7's, valid or not (S18 [metadata-grammar]).
             if has_edge and s and not s.startswith("[meta:"):
@@ -2738,12 +2764,13 @@ def _edge_line_own_warnings(s: str, line_no: int, file_path: str) -> list[LintWa
         return [_malformed_edge_warning(s, line_no, file_path)]
     return []
 
-def _unquoted_edge_warnings(tok: Token, file_path: str) -> list[LintWarning]:
+def _unquoted_edge_warnings(tok: Token, inert: set[int], file_path: str) -> list[LintWarning]:
     """W_MALFORMED_EDGE for each `[edge:` line outside a blockquote paragraph.
 
     F6 [cross-boundary-edge] exists only in a paragraph directly inside a blockquote,
     so the parser gives a line elsewhere no edge: outside a blockquote, or in a heading
-    or list item inside one (S7 [edge-block-grammar]).
+    or list item inside one (S7 [edge-block-grammar]). A line in inert
+    (edge_meta_inert_lines) is literal text, not an edge line.
     """
     first = tok.map[0] + 1 if tok.map else 1
     return [
@@ -2758,7 +2785,7 @@ def _unquoted_edge_warnings(tok: Token, file_path: str) -> list[LintWarning]:
             file=file_path,
         )
         for n, s in enumerate(bline.strip() for bline in tok.content.split("\n"))
-        if s.startswith("[edge:")
+        if s.startswith("[edge:") and n not in inert
     ]
 
 def _malformed_edge_warning(s: str, line_no: int, file_path: str) -> LintWarning:
@@ -3238,19 +3265,22 @@ def _inline_citation_warnings(
     warnings: list[LintWarning] = []
     edge_lines: list[tuple[int, re.Match[str]]] = []
     meta_at: set[int] = set()
+    # FR6 [code-fence-isolation]: a line that starts inside an inline construct is
+    # literal text, so it is no F6 or F7 line, as in parse().
+    inert = edge_meta_inert_lines(tok, md_env)
     if in_edge_block:
         lazy = lazy_lines(tok, src_lines)
-        edge_lines = cross_edge_matches(tok.content, lazy)
-        meta_at = {n for n, _ in meta_line_matches(tok.content, lazy)}
-        warnings.extend(_edge_line_warnings(tok, lazy, src_lines, file_path))
+        edge_lines = cross_edge_matches(tok.content, lazy, inert)
+        meta_at = {n for n, _ in meta_line_matches(tok.content, lazy, inert)}
+        warnings.extend(_edge_line_warnings(tok, lazy, inert, src_lines, file_path))
         warnings.extend(
             _metadata_warnings(
-                tok, lazy, bool(edge_lines), meta_by_line, metadata_schema, file_path
+                tok, lazy, inert, bool(edge_lines), meta_by_line, metadata_schema, file_path
             )
         )
     else:
-        warnings.extend(_unquoted_edge_warnings(tok, file_path))
-        warnings.extend(_unquoted_meta_warnings(tok, file_path))
+        warnings.extend(_unquoted_edge_warnings(tok, inert, file_path))
+        warnings.extend(_unquoted_meta_warnings(tok, inert, file_path))
 
     # S11 [config-contract]: relations outside the configured vocabulary. F6
     # [cross-boundary-edge] lines count only in a blockquote paragraph, each with as
@@ -3295,6 +3325,7 @@ def _inline_citation_warnings(
 def _metadata_warnings(
     tok: Token,
     lazy: set[int],
+    inert: set[int],
     has_edge: bool,
     meta_by_line: dict[int, MetaSetting],
     schema: dict[str, dict[str, Any]],
@@ -3306,14 +3337,18 @@ def _metadata_warnings(
     lazy, or with no node), a valid line whose key the node already has, a kept
     line whose key or value the config's schema rejects, and, in a paragraph with a
     valid F7 line and no valid F6 line (has_edge), every other line that is not an
-    `[edge:` line. The node of each valid line is the parser's (meta_by_line).
+    `[edge:` line. The node of each valid line is the parser's (meta_by_line). A
+    line in inert (edge_meta_inert_lines) is an inert line (S7 [edge-block-grammar])
+    and is not checked.
     """
     warnings: list[LintWarning] = []
     first = tok.map[0] + 1 if tok.map else 1
-    valid = {n for n, _ in meta_line_matches(tok.content, lazy)}
+    valid = {n for n, _ in meta_line_matches(tok.content, lazy, inert)}
     for n, bline in enumerate(tok.content.split("\n")):
         s = bline.strip()
         line_no = first + n
+        if n in inert:
+            continue
         if n in valid:
             setting = meta_by_line.get(line_no)
             if setting is None:
@@ -3360,11 +3395,12 @@ def _metadata_warnings(
             )
     return warnings
 
-def _unquoted_meta_warnings(tok: Token, file_path: str) -> list[LintWarning]:
+def _unquoted_meta_warnings(tok: Token, inert: set[int], file_path: str) -> list[LintWarning]:
     """W_MALFORMED_METADATA for each `[meta:` line outside a blockquote paragraph.
 
     F7 [metadata-line] stands where F6 does (S18 [metadata-grammar] item 1), so a
-    line in a plain paragraph, a heading or a list item sets no metadata.
+    line in a plain paragraph, a heading or a list item sets no metadata. A line in
+    inert (edge_meta_inert_lines) is literal text, not a metadata line.
     """
     first = tok.map[0] + 1 if tok.map else 1
     return [
@@ -3375,7 +3411,7 @@ def _unquoted_meta_warnings(tok: Token, file_path: str) -> list[LintWarning]:
             file_path,
         )
         for n, s in enumerate(bline.strip() for bline in tok.content.split("\n"))
-        if s.startswith("[meta:")
+        if s.startswith("[meta:") and n not in inert
     ]
 
 def _malformed_meta_text(s: str) -> str:

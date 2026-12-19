@@ -979,35 +979,37 @@ def untyped_arrow_citations(prose: str) -> list[UntypedArrow]:
 
 
 def cross_edge_matches(
-    content: str, lazy: Collection[int] = ()
+    content: str, lazy: Collection[int] = (), inert: Collection[int] = ()
 ) -> list[tuple[int, re.Match[str]]]:
     """(line in content, match) per F6 [cross-boundary-edge] line of a paragraph (S7 [edge-block-grammar]).
 
     Each line matches on its own, so a valid edge line beside prose still counts.
     The prose lines are ignored here; the linter flags them. The line is
     counted from 0, like inline_tokens'. The lines in lazy (lazy_lines)
-    have fewer '>' than their blockquote depth and are not F6.
+    have fewer '>' than their blockquote depth and are not F6, nor are the lines
+    in inert (edge_meta_inert_lines), which start inside an inline construct.
     """
     found: list[tuple[int, re.Match[str]]] = []
     for n, line in enumerate(content.split("\n")):
         m = CROSS_EDGE_RE.match(line.strip())
-        if m is not None and n not in lazy:
+        if m is not None and n not in lazy and n not in inert:
             found.append((n, m))
     return found
 
 
 def meta_line_matches(
-    content: str, lazy: Collection[int] = ()
+    content: str, lazy: Collection[int] = (), inert: Collection[int] = ()
 ) -> list[tuple[int, re.Match[str]]]:
     """(line in content, match) per F7 [metadata-line] line of a paragraph (S18 [metadata-grammar]).
 
     The lines are the F6 [cross-boundary-edge] candidates: each stripped line matches
-    on its own, counted from 0, and the lines in lazy (lazy_lines) are not F7.
+    on its own, counted from 0, and the lines in lazy (lazy_lines) and in inert
+    (edge_meta_inert_lines) are not F7.
     """
     found: list[tuple[int, re.Match[str]]] = []
     for n, line in enumerate(content.split("\n")):
         m = META_LINE_RE.match(line.strip())
-        if m is not None and n not in lazy:
+        if m is not None and n not in lazy and n not in inert:
             found.append((n, m))
     return found
 
@@ -1330,6 +1332,31 @@ def inline_tokens(tok: Token, env: dict) -> list[Token]:
     carry no line.
     """
     return _PROSE_MD.parseInline(tok.content, dict(env))[0].children or []
+
+
+def edge_meta_inert_lines(tok: Token, env: dict) -> set[int]:
+    """The inert lines (S7 [edge-block-grammar]) of an inline, for the readers of its F6
+    [cross-boundary-edge] and F7 [metadata-line] lines; from 0, as cross_edge_matches counts.
+
+    An inert line starts inside a part S6 [citation-grammar] *Inert* lists (a code span,
+    inline HTML, an image, a link's parenthesised part or reference label): it is
+    literal text (FR6 [code-fence-isolation] rules 2 and 4), no F6 or F7 line. A break in
+    such a construct is in its token, so no softbreak or hardbreak begins the line. Link text
+    and emphasis are prose: a break in them is a break token, so their lines stay live.
+
+    The set is empty when no line starts with `[edge:` or `[meta:`, even if the inline
+    has inert lines: then no line is F6 or F7, and the linter's checks of the other
+    lines (a prose line beside a valid F6 or F7 line) have nothing to skip. Only those
+    readers may use it (`env` as for inline_tokens).
+    """
+    lines = tok.content.split("\n")
+    if not any(line.lstrip().startswith(("[edge:", "[meta:")) for line in lines):
+        return set()
+    starts = {0}
+    for c in inline_tokens(tok, env):
+        if c.type in ("softbreak", "hardbreak"):
+            starts.add(c.meta["line"] + 1)
+    return set(range(len(lines))) - starts
 
 
 def inline_prose(tok: Token, env: dict) -> str:
@@ -1804,12 +1831,12 @@ class _DocumentWalker:
         src = self.scope.current_source_node() or f"{self.doc_path}:root"
         # F6 [cross-boundary-edge]: edge lines count only in a blockquote paragraph (S7
         # [edge-block-grammar]), each on a line with as many '>' as its depth; elsewhere
-        # the linter flags them.
-        edge_lines = (
-            cross_edge_matches(tok.content, lazy_lines(tok, self.src_lines))
-            if i in self.edge_inlines
-            else []
-        )
+        # the linter flags them. A line that starts inside an inline construct is
+        # literal text (FR6 [code-fence-isolation], edge_meta_inert_lines).
+        in_edge_block = i in self.edge_inlines
+        lazy = lazy_lines(tok, self.src_lines) if in_edge_block else set()
+        inert = edge_meta_inert_lines(tok, self.md_env) if in_edge_block else set()
+        edge_lines = cross_edge_matches(tok.content, lazy, inert) if in_edge_block else []
         for _, m26 in edge_lines:
             rel26, raw_tgt26 = m26.group(1), m26.group(2)
             ir.edges.append((src, raw_tgt26, rel26))
@@ -1817,11 +1844,7 @@ class _DocumentWalker:
             self.scope.record_explicit_edge(src, self.resolve(raw_tgt26))
         # F7 [metadata-line] (S18 [metadata-grammar]): the same lines as F6, on the node an
         # F6 edge on the line would come from; the first value of a key is kept.
-        meta_lines = (
-            meta_line_matches(tok.content, lazy_lines(tok, self.src_lines))
-            if i in self.edge_inlines
-            else []
-        )
+        meta_lines = meta_line_matches(tok.content, lazy, inert) if in_edge_block else []
         owner = self.scope.current_source_node()
         attr = self.declared.get(owner) if owner else None
         for n, mm in meta_lines:
