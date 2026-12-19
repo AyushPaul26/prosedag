@@ -1385,6 +1385,125 @@ def test_check_typed_citation_provenance_is_one_finding(
     assert "Provenance:    [FAIL] 6" in text, text
 
 
+def _file_part_report(
+    run: Callable[..., subprocess.CompletedProcess[str]], target: str, cwd: Path
+) -> tuple[list[tuple[str, str, str]], list[tuple[str, str | None]], set[str]]:
+    """check --json findings as (category, code, site or target), refs --json as
+    (target, resolved), and the actual_file values: the parts of a report that
+    do not, and the part that does, show the path as typed."""
+    proc = run(target, "check", "--json", cwd=cwd)
+    findings = json.loads(proc.stdout)["findings"]
+    assert proc.returncode == (1 if findings else 0), proc.stdout + proc.stderr
+    codes = sorted(
+        (f["category"], f["code"], f.get("location") or f.get("target")) for f in findings
+    )
+    refs = json.loads(run(target, "refs", "--json", cwd=cwd).stdout)["citations"]
+    resolved = sorted((c["target"], c["resolved"]) for c in refs)
+    shown = {f["actual_file"] for f in findings if "actual_file" in f}
+    return codes, resolved, shown
+
+
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
+@pytest.mark.parametrize(
+    ("cwd", "target"),
+    [("repo", "docs"), ("repo", "ABS"), ("repo/docs", ".")],
+    ids=["relative", "absolute", "inside"],
+)
+def test_file_part_matches_path_from_workspace_root(
+    run: Callable[..., subprocess.CompletedProcess[str]], cwd: str, target: str, tmp_path: Path
+) -> None:
+    """EC6 [file-qualified-citation]: a file part is matched against each file's path
+    from the workspace root, so every spelling of the workspace path and every
+    working directory gives the same findings. A part that adds the directory the
+    workspace was typed from (docs/specs/gov.md) names no file, in a typed,
+    untyped or reference citation, an F6 block and a query argument alike. The
+    displayed path stays as typed."""
+    docs = tmp_path / "repo" / "docs"
+    (docs / "specs").mkdir(parents=True)
+    (docs / "specs" / "gov.md").write_text("# Gov\n\n**Claim (Q):** q.\n", encoding="utf-8")
+    (docs / "b.md").write_text(
+        "# B\n\n"
+        "**Claim (A):** a [-> specs/gov.md#@claim:q (supports)] [-> gov.md#@claim:q].\n\n"
+        "**Claim (B):** b [-> docs/specs/gov.md#@claim:q (supports)].\n\n"
+        "> [edge: refines] -> docs/specs/gov.md#@claim:q\n\n"
+        "**Claim (C):** c [-> docs/specs/gov.md#@claim:none (supports)] "
+        "[-> specs/gov.md#@claim:none (supports)].\n\n"
+        "**Claim (D):** d [-> docs/specs/gov.md#@claim:none] "
+        "[ref: docs/specs/gov.md#@claim:q] [-> @claim:q (supports)].\n",
+        encoding="utf-8",
+    )
+    target = str(docs) if target == "ABS" else target
+    codes, resolved, shown = _file_part_report(run, target, tmp_path / cwd)
+    assert codes == [
+        ("dangling_edges", "E_FILE_NOT_FOUND", "docs/specs/gov.md#@claim:none"),
+        ("dangling_edges", "E_TARGET_NOT_FOUND_IN_FILE", "specs/gov.md#@claim:none"),
+        ("dangling_refs", "E_FILE_NOT_FOUND", "docs/specs/gov.md#@claim:none"),
+        ("provenance_mismatches", "E_FILE_NOT_FOUND", "@claim:b:5"),
+        ("provenance_mismatches", "E_FILE_NOT_FOUND", "@claim:d:11"),
+        ("provenance_mismatches", "E_FILE_NOT_FOUND", "edge:@claim:b"),
+    ]
+    assert resolved == [
+        ("@claim:q", "@claim:q"),
+        ("docs/specs/gov.md#@claim:none", None),
+        ("docs/specs/gov.md#@claim:none", None),
+        ("docs/specs/gov.md#@claim:q", None),
+        ("docs/specs/gov.md#@claim:q", None),
+        ("gov.md#@claim:q", "@claim:q"),
+        ("specs/gov.md#@claim:none", None),
+        ("specs/gov.md#@claim:q", "@claim:q"),
+    ]
+    assert shown == {str(Path(target) / "specs" / "gov.md")}
+    over = run(target, "ancestors", "docs/specs/gov.md#@claim:q", cwd=tmp_path / cwd)
+    assert over.returncode == 1, over.stdout
+    assert "not found in graph" in over.stderr, over.stderr
+    rooted = run(target, "ancestors", "specs/gov.md#@claim:q", cwd=tmp_path / cwd)
+    assert rooted.returncode == 0, rooted.stdout + rooted.stderr
+
+
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
+@pytest.mark.parametrize(
+    ("cwd", "target"),
+    [
+        ("deep", "er/doc.md"),
+        ("deep/er", "doc.md"),
+        # Pins the displayed path: './doc.md' is shown as typed, not normalised.
+        ("deep/er", "./doc.md"),
+        (".", "deep/er/doc.md"),
+        (".", "ABS"),
+    ],
+    ids=["parent", "inside", "dot-inside", "grandparent", "absolute"],
+)
+def test_single_document_file_part_matches_file_name(
+    run: Callable[..., subprocess.CompletedProcess[str]], cwd: str, target: str, tmp_path: Path
+) -> None:
+    """EC6 [file-qualified-citation]: in a single document a file part is matched
+    against the file name, never against the directories the path was typed
+    with: er/doc.md names no file from any directory, absolute invocations
+    included. The displayed path stays as typed."""
+    doc = tmp_path / "deep" / "er" / "doc.md"
+    doc.parent.mkdir(parents=True)
+    doc.write_text(
+        "**Claim (Q):** q.\n\n"
+        "**Claim (R):** r [-> er/doc.md#@claim:q (supports)] [-> doc.md#@claim:q] "
+        "[-> er/doc.md#@claim:none (supports)] [-> doc.md#@claim:none (supports)].\n",
+        encoding="utf-8",
+    )
+    target = str(doc) if target == "ABS" else target
+    codes, resolved, shown = _file_part_report(run, target, tmp_path / cwd)
+    assert codes == [
+        ("dangling_edges", "E_FILE_NOT_FOUND", "er/doc.md#@claim:none"),
+        ("dangling_edges", "E_TARGET_NOT_FOUND_IN_FILE", "doc.md#@claim:none"),
+        ("provenance_mismatches", "E_FILE_NOT_FOUND", "@claim:r:3"),
+    ]
+    assert resolved == [
+        ("doc.md#@claim:none", None),
+        ("doc.md#@claim:q", "@claim:q"),
+        ("er/doc.md#@claim:none", None),
+        ("er/doc.md#@claim:q", None),
+    ]
+    assert shown == {target}
+
+
 @pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 def test_lint_unknown_relation_is_advisory(
     run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path

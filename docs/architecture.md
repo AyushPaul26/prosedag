@@ -185,7 +185,7 @@ parsers/markdown_parser.py
 | Custom parser | `parse(path, config) -> GraphIR` | `--parser my.module` on the CLI |
 | Custom formatter | a function `(ir, **kw) -> str` | `--format my.module:fn` or entry-point |
 | Custom config ontology | `graph_config.json` schema (`docs/specification.md`, S11 [config-contract]) | `--config path` on the CLI |
-| Custom graph algorithms | Subclass or wrap `Graph` | Import `engine.build(ir)` and extend; `build()` binds aliases itself, run `ir.validate_workspace(ir)` for the findings `check` reports |
+| Custom graph algorithms | Subclass or wrap `Graph` | Import `engine.build(ir)` and extend; `build()` binds aliases itself, run `ir.validate_workspace(ir, root_paths=...)` for the findings `check` reports, with `root_paths` mapping each `source_file` to its path from the workspace root (`cli.query.root_relative_names()` builds it; without it, file parts match `source_file` as recorded) |
 
 No changes to core files are required for any of these.
 
@@ -203,7 +203,7 @@ When a document starts with YAML frontmatter (`--- ... ---`), the parser pads th
 
 ### Workspace: in-place target normalization
 
-- **Decision (workspace normalization):** `bind_targets()` rewrites `file.md#@id` and alias edge targets to the canonical `@id`, and `build()` calls it, so `engine.build(parse(path))` binds them too. `validate_workspace()` resolves targets the same way to report findings and does not modify the IR. This prevents the engine from instantiating phantom duplicate nodes for cross-file references. Provenance checking uses path-suffix matching (`_provenance_matches()`), so `"auth_service.md"` matches `"samples/workspace/auth_service.md"` without requiring fully-qualified paths in edge annotations.
+- **Decision (workspace normalization):** `bind_targets()` rewrites `file.md#@id` and alias edge targets to the canonical `@id`, and `build()` calls it, so `engine.build(parse(path))` binds them too. `validate_workspace()` resolves targets the same way to report findings and does not modify the IR. This prevents the engine from instantiating phantom duplicate nodes for cross-file references. Provenance checking uses path-suffix matching: the primitive `_provenance_matches()` accepts a file part equal to a path or to a `/`-suffix of it, so the part `"auth_service.md"` matches the path `"workspace/auth_service.md"` without requiring fully-qualified paths in edge annotations. The path it matches against is `root_paths[source_file]`, the file's path from the workspace root (for a single document, its file name; built by `cli.query.root_relative_names()` and passed to `validate_workspace()`, `target_resolver()` and `resolve_target()`), when the parser's `source_file` is the path the CLI passed it, which is always true for the default parser; otherwise it is `source_file` as recorded. So the findings do not depend on the working directory or the spelling of the path (EC6 [file-qualified-citation]); `source_file` and the messages still show the path as typed.
 
 ### Engine: cycle-safe traversal
 

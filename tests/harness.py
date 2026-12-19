@@ -7,10 +7,11 @@ enforces this), so the graph and findings are the ones `check` sees.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from prosedag.cli.query import compile_ir
+from prosedag.cli.query import compile_ir, root_relative_names
 from prosedag.engine import Graph
 from prosedag.ir import GraphIR, ValidationResult, merge
 from prosedag.parsers.markdown_parser import parse
@@ -32,7 +33,15 @@ class Compiled:
 
 
 def compile_docs(*paths: str | Path, config: str | dict | None = None) -> Compiled:
-    """Parse each path (merged when more than one), then validate, bind, build."""
-    irs = [parse(str(p), config) for p in paths]
-    ir = irs[0] if len(irs) == 1 else merge(irs)
-    return Compiled(*compile_ir(ir))
+    """Parse each path (merged when more than one), then validate, bind, build.
+
+    File parts are matched as `check` matches them (root_relative_names): one path
+    is a single document; several are a workspace rooted at their common directory.
+    """
+    files = [Path(p) for p in paths]
+    irs = [parse(str(f), config) for f in files]
+    if len(files) == 1:
+        ir, root = irs[0], str(files[0])
+    else:
+        ir, root = merge(irs), os.path.commonpath([f.parent for f in files])
+    return Compiled(*compile_ir(ir, root_paths=root_relative_names(root, files)))

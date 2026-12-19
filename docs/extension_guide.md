@@ -35,6 +35,8 @@ Node IDs and aliases are opaque strings, and they may contain `#`. A target writ
 
 An alias may not equal another node's canonical ID, and a node whose alias is the ID of another declared node stops the run with a fatal `E_DUPLICATE_NODE_ID` (exit 1). An alias in canonical form, such as `@claim:d`, is valid while no node owns that ID, and a target written with it binds to the node that declares it, when exactly one node does.
 
+`source_file` should be the `doc_path` the parser received, unchanged: the CLI maps that path to the file's path from the workspace root (for a single document, its file name) and matches file parts against it (EC6 [file-qualified-citation]); any other value is matched as recorded, so its findings can depend on how the path was typed.
+
 `extra` holds parser-specific data and stays free-form. `metadata` holds the F7 [metadata-line] values of the node, key to value as written (S18 [metadata-grammar]); the default Markdown parser fills it, and a third-party parser may fill it too. The engine does not read it. The JSON export writes it for every node, with sorted keys.
 
 `cross_edges` lists the edges that were written as cross-boundary blocks (`> [edge: rel] -> target`). It is a subset of `edges`, so every such edge also appears in `edges`. A parser that leaves it empty still works, but `check` then reports every orphan edge as a typed edge rather than as a cross-boundary edge (EC1 [root-level-citation]).

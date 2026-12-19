@@ -22,7 +22,7 @@ import os
 import stat
 import sys
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -217,6 +217,9 @@ class _Workspace:
     config: Any  # what the parser received: see _parser_config
     # The citation index as parsed, each target as written (ir.refs is bound).
     written_refs: dict[str, list[tuple[int, str]]]
+    # root_relative_names(): each file's path as given to the parser → the name a
+    # file part is matched against (EC6 [file-qualified-citation]).
+    root_paths: dict[str, str]
 
 
 def _parser_config(args: argparse.Namespace) -> Any:
@@ -257,14 +260,31 @@ def _load_parser(args: argparse.Namespace) -> Any:
     return parser_mod
 
 
-def compile_ir(ir: GraphIR) -> tuple[GraphIR, ValidationResult, Graph]:
+def root_relative_names(document: str, files: list[Path]) -> dict[str, str]:
+    """Each file's path as given to the parser → the name a file part is matched
+    against (EC6 [file-qualified-citation]): its path from the workspace root
+    *document*, or, for a single document (files == [Path(document)]), its file
+    name. Never the path as typed, so findings do not depend on the working
+    directory. The keys are the paths _compile passes to parse(): *document*
+    itself for a single document, str(f) for each workspace file.
+    """
+    root = Path(document)
+    if files == [root]:
+        return {document: root.name}
+    return {str(f): f.relative_to(root).as_posix() for f in files}
+
+
+def compile_ir(
+    ir: GraphIR, *, root_paths: Mapping[str, str]
+) -> tuple[GraphIR, ValidationResult, Graph]:
     """Validate, bind and build parsed IR: the graph every command reads.
 
-    Returns the bound IR, the findings and the DAG. The test harness
+    Returns the bound IR, the findings and the DAG. root_paths is
+    validate_workspace's, from root_relative_names(). The test harness
     (tests/harness.py) builds graphs through this too.
     """
     # Validate, then bind file-qualified and alias targets (S16 [path-provenance], EC6 [file-qualified-citation])
-    result = validate_workspace(ir)
+    result = validate_workspace(ir, root_paths=root_paths)
     ir = bind_targets(ir)
     dag = engine.build(ir)
     return ir, result, dag
@@ -320,9 +340,10 @@ def _compile(args: argparse.Namespace) -> _Workspace:
         files = [target]
         ir = _parse_document(parser_mod, args.document, config, default)
 
+    root_paths = root_relative_names(args.document, files)
     written_refs = {t: list(sites) for t, sites in _refs(ir).items()}
-    ir, result, dag = compile_ir(ir)
-    return _Workspace(target, files, ir, result, dag, config, written_refs)
+    ir, result, dag = compile_ir(ir, root_paths=root_paths)
+    return _Workspace(target, files, ir, result, dag, config, written_refs, root_paths)
 
 
 # ---------------------------------------------------------------------------
@@ -432,12 +453,13 @@ def _finding(code: str, category: str, message: str, **detail: Any) -> dict[str,
     return {"code": code, "category": category, "message": message, **detail}
 
 
-def _file_compiled(file_spec: str, files: list[Path]) -> bool:
-    """True when a compiled file matches the 'file.md#' qualifier file_spec."""
-    return any(_provenance_matches(file_spec, str(f)) for f in files)
+def _file_compiled(file_spec: str, names: Collection[str]) -> bool:
+    """True when the 'file.md#' qualifier file_spec names a compiled file; names
+    are the files' paths from the workspace root (_Workspace.root_paths)."""
+    return any(_provenance_matches(file_spec, name) for name in names)
 
 
-def _target_not_found(target: str, files: list[Path]) -> str:
+def _target_not_found(target: str, names: Collection[str]) -> str:
     """The code for a target that names no declared node (EC6 [file-qualified-citation]).
 
     E_TARGET_NOT_FOUND for a bare target. For 'file.md#@id': E_FILE_NOT_FOUND
@@ -446,18 +468,18 @@ def _target_not_found(target: str, files: list[Path]) -> str:
     file_spec, _ = _split_target(target)
     if file_spec is None:
         return "E_TARGET_NOT_FOUND"
-    if _file_compiled(file_spec, files):
+    if _file_compiled(file_spec, names):
         return "E_TARGET_NOT_FOUND_IN_FILE"
     return "E_FILE_NOT_FOUND"
 
 
-def _provenance_code(cited_file: str, files: list[Path]) -> str:
+def _provenance_code(cited_file: str, names: Collection[str]) -> str:
     """The code for a node cited in the wrong file (EC6 [file-qualified-citation]).
 
     E_FILE_NOT_FOUND when no compiled file matches the qualifier: item 1
     comes before item 3. Else E_PROVENANCE_MISMATCH.
     """
-    if _file_compiled(cited_file, files):
+    if _file_compiled(cited_file, names):
         return "E_PROVENANCE_MISMATCH"
     return "E_FILE_NOT_FOUND"
 
@@ -470,13 +492,13 @@ def _written_targets(result: ValidationResult) -> list[list[str]]:
     return [[v] for _, v, _ in result.dangling_edges]
 
 
-def _codes_of(targets: list[str], files: list[Path]) -> list[tuple[str, str]]:
+def _codes_of(targets: list[str], names: Collection[str]) -> list[tuple[str, str]]:
     """(code, first written target with that code): one finding per distinct code of
     one dangling edge, so no code hides another and the order of the copies does
     not matter (section 7)."""
     seen: dict[str, str] = {}
     for v in targets:
-        seen.setdefault(_target_not_found(v, files), v)
+        seen.setdefault(_target_not_found(v, names), v)
     return list(seen.items())
 
 
@@ -570,14 +592,14 @@ def _check_findings(
         for (u, _, rel), targets in zip(
             result.dangling_edges, _written_targets(result), strict=True
         )
-        for code, v in _codes_of(targets, ws.files)
+        for code, v in _codes_of(targets, ws.root_paths.values())
     ]
     # Untyped citations only: a typed one is the dangling_edges finding above, or,
     # with no source node, the E_ORPHAN_EDGE one (section 7, EC1 [root-level-citation]).
     if len(ws.files) > 1:
         findings += [
             _finding(
-                code=_target_not_found(t, ws.files),
+                code=_target_not_found(t, ws.root_paths.values()),
                 category="dangling_refs",
                 message=f"Citation target '{t}' not found",
                 target=t,
@@ -597,7 +619,7 @@ def _check_findings(
     ]
     findings += [
         _finding(
-            code=_provenance_code(cf, ws.files),
+            code=_provenance_code(cf, ws.root_paths.values()),
             category="provenance_mismatches",
             message=f"'{nid}' cited in '{cf}' but defined in '{af}'",
             node=nid,
@@ -873,7 +895,7 @@ def _citations(ws: _Workspace) -> list[dict[str, Any]]:
     resolves to (resolve_target's rule: None when the target is unknown, an
     ambiguous alias, or file-qualified with the wrong file) and that node's
     declaration. Ordered by file, line, source and target."""
-    resolve = target_resolver(ws.ir)
+    resolve = target_resolver(ws.ir, root_paths=ws.root_paths)
     out: list[dict[str, Any]] = []
     for target, sites in ws.written_refs.items():
         resolved = resolve(target)
@@ -934,7 +956,7 @@ def _cmd_refs(args: argparse.Namespace, ws: _Workspace) -> int:
 
 def _query_node(args: argparse.Namespace, ws: _Workspace) -> str:
     """The declared node the argument names, through the workspace resolver."""
-    canonical_id = resolve_target(ws.ir, args.node_id)
+    canonical_id = resolve_target(ws.ir, args.node_id, root_paths=ws.root_paths)
     if canonical_id is None:
         sys.exit(f"Error: node '{args.node_id}' not found in graph")
     return canonical_id
