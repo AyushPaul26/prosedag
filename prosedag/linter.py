@@ -60,6 +60,7 @@ from prosedag.parsers.markdown_parser import (
     _config_in_use,
     _frontmatter_blanked,
     _prose_part,
+    _read_document,
     alias_is_well_formed,
     citation_clauses,
     citation_non_targets,
@@ -239,7 +240,7 @@ def lint(doc_path: str, config: str | dict | None = None) -> list[LintWarning]:
                 file=str(path),
             )
         ]
-    return lint_text(path.read_text(encoding="utf-8"), cfg, file_path=str(path))
+    return lint_text(_read_document(path), cfg, file_path=str(path))
 
 
 def _edge_line_warnings(

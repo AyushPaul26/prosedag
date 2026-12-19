@@ -26,7 +26,7 @@ from typing import Any, NamedTuple
 
 import pytest
 from _cli_helpers import _run_amalgam_inproc, _run_package_inproc
-from test_parser_contract import _cpu_time_per_call
+from test_parser_contract import _BOM, _BOM_CASES, _cpu_time_per_call
 
 from prosedag.linter import LintWarning, lint, lint_text
 from prosedag.parsers.markdown_parser import (
@@ -2416,3 +2416,14 @@ def test_duplicate_key_survives_a_duplicate_declaration(text: str, line: int) ->
     """Lenient parse during lint keeps going past a duplicate node declaration, before
     and after it."""
     assert _lint_meta(text) == [(line, "W_DUPLICATE_METADATA_KEY")]
+
+
+@pytest.mark.parametrize(("boms", "text"), _BOM_CASES)
+def test_leading_bom_is_dropped_before_linting(tmp_path: Path, boms: int, text: str) -> None:
+    """One leading U+FEFF is an encoding signature (S14 [immutable-syntax]): lint of the
+    file is lint of the text after it, line numbers included. A second one is content."""
+    doc = tmp_path / "doc.md"
+    doc.write_bytes(_BOM * boms + text.encode("utf-8"))
+    after_signature = _BOM.decode("utf-8") * (boms - 1) + text
+    assert lint(str(doc), _CONFIG) == lint_text(after_signature, _CONFIG, file_path=str(doc))
+
