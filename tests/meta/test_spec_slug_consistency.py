@@ -45,7 +45,14 @@ _SCAN_GLOBS = (
 # **S9 [`supersession`]**: a registry definition in the spec.
 _DEFINITION = re.compile(r"\*\*([A-Z]{1,2}\d+) \[`([a-z0-9-]+)`\]\*\*")
 # S9 [supersession] or S9 [`supersession`]: a citation, in the spec or anywhere else.
-_CITATION = re.compile(r"\b((?:FR|EC|F|S|X)\d+) \[`?([a-z0-9-]+)`?\]")
+# The slug may wrap to the next line: after the ID's line ends (optionally closing a
+# string literal), and after the next line's indent, an optional comment or quote
+# marker (`#`, `>`) and an optional string opening (`"`, `r"`, `f'`, ...).
+_CITATION = re.compile(
+    r"\b((?:FR|EC|F|S|X)\d+)"
+    r"(?: |[ \t]*[\"']?[ \t]*\n[ \t]*(?:[#>][ \t]*)?(?:[rfb]?[\"'])?)"
+    r"\[`?([a-z0-9-]+)`?\]"
+)
 _BARE = re.compile(r"§|\bForms? 2\.[1-6]\b|\bFR-\d|\bEC-\d")
 
 
@@ -62,20 +69,23 @@ def _definitions(spec_text: str) -> list[tuple[str, str]]:
 
 def _violations(text: str, registry: dict[str, str], *, allow_bare: bool) -> list[Violation]:
     found: list[Violation] = []
+    # Over the whole text, so a wrapped citation is read; its line is the ID's line.
+    for m in _CITATION.finditer(text):
+        ordinal, slug = m.groups()
+        lineno = text.count("\n", 0, m.start()) + 1
+        if slug not in registry:
+            found.append(Violation(lineno, f"unknown slug [{slug}]"))
+        elif registry[slug] != ordinal:
+            found.append(
+                Violation(lineno, f"{ordinal} [{slug}] should be {registry[slug]} [{slug}]")
+            )
     for lineno, line in enumerate(text.splitlines(), start=1):
-        for ordinal, slug in _CITATION.findall(line):
-            if slug not in registry:
-                found.append(Violation(lineno, f"unknown slug [{slug}]"))
-            elif registry[slug] != ordinal:
-                found.append(
-                    Violation(lineno, f"{ordinal} [{slug}] should be {registry[slug]} [{slug}]")
-                )
         if not allow_bare:
             for match in _BARE.finditer(line):
                 found.append(
                     Violation(lineno, f"bare citation {match.group(0)!r}: cite as ID [slug]")
                 )
-    return found
+    return sorted(found, key=lambda v: v.line)
 
 
 def _scanned_files() -> list[Path]:
@@ -120,6 +130,16 @@ def test_citations_match_registry(path: Path) -> None:
 def test_canary_unknown_slug_fires() -> None:
     found = _violations("See S9 [supersesion] here.", _REGISTRY, allow_bare=False)
     assert [v.problem for v in found] == ["unknown slug [supersesion]"]
+
+
+@pytest.mark.parametrize(
+    "wrap", ["\n    ", "\n    # ", "\n> ", ' "\n    "'], ids=["indent", "comment", "quote", "string"]
+)
+def test_canary_wrapped_citation_is_checked(wrap: str) -> None:
+    """A citation wrapped between the ID and the slug is checked, on the ID's line."""
+    found = _violations(f"Intro.\nSee S10{wrap}[supersession] here.", _REGISTRY, allow_bare=False)
+    assert [(v.line, v.problem) for v in found] == [(2, "S10 [supersession] should be S9 [supersession]")]
+    assert _violations(f"Intro.\nSee S9{wrap}[supersession] here.", _REGISTRY, allow_bare=False) == []
 
 
 def test_canary_stale_ordinal_fires() -> None:

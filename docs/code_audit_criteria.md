@@ -305,7 +305,7 @@ For a fixed input and config, every command's stdout must be identical across pr
 |---|---|---|
 | R1 dead `else` after return/raise | `tests/meta/test_code_invariants.py` | Enforced |
 | R7 no bare `TypeError` re-raise | `tests/meta/test_code_invariants.py` | Enforced |
-| R4 discovery non-empty | `tests/meta/test_code_invariants.py` | Enforced |
+| R4 discovery non-empty | `tests/meta/test_code_invariants.py`; `pyproject.toml` `empty_parameter_set_mark = "fail_at_collect"` (a parametrize over an empty case set fails at collection instead of skipping) | Enforced |
 | R12 Unicode identifiers, bidi / invisible chars | Ruff PLC2401, RUF001-003; `tests/meta/test_unicode_hygiene.py` | Enforced |
 | R2 complexity | Ruff C901 (`max-complexity = 18`) | Enforced with baseline backlog |
 | R6 swallowed exceptions | Ruff S110 | Enforced (no S110 finding left; history in `local_docs/archived/pass1/ruff_issue_note.md`) |

@@ -36,6 +36,9 @@ prosedag = ["parsers/*.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+# R4: a parametrize over an empty case set (a scan that finds nothing) fails at
+# collection instead of being skipped.
+empty_parameter_set_mark = "fail_at_collect"
 
 [tool.ruff]
 target-version = "py310"
