@@ -11,7 +11,12 @@ Two checks:
 from __future__ import annotations
 
 import ast
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from test_code_invariants import _PYTHON_ROOTS  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -49,11 +54,14 @@ _EXCLUDED_DIRS = frozenset(
 
 
 def _python_files() -> list[Path]:
+    """Python files under the project directories listed in test_code_invariants'
+    _PYTHON_ROOTS, minus _EXCLUDED_DIRS; files elsewhere in the checkout are not scanned."""
     files = []
-    for p in _REPO_ROOT.rglob("*.py"):
-        if any(part in _EXCLUDED_DIRS for part in p.parts):
-            continue
-        files.append(p)
+    for root in _PYTHON_ROOTS:
+        for p in (_REPO_ROOT / root).rglob("*.py"):
+            if any(part in _EXCLUDED_DIRS for part in p.parts):
+                continue
+            files.append(p)
     return sorted(files)
 
 
