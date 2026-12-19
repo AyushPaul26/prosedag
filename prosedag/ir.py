@@ -87,6 +87,12 @@ class GraphIR:
     )  # F6 [cross-boundary-edge] subset of edges
     relation_classes: dict[str, str] = field(default_factory=dict)  # relation → causal | flow
 
+    # The built-in parser keeps locally superseded containment edges so a
+    # subsequent workspace merge can reconsider an alias that became ambiguous.
+    _superseded_containment: list[tuple[str, str, str]] = field(
+        default_factory=list, repr=False, compare=False
+    )
+
     def to_json(self) -> str:
         return json.dumps(
             {
@@ -248,6 +254,8 @@ def merge(irs: list[GraphIR]) -> GraphIR:
         for rel, cls in _relation_classes(ir).items():
             if merged.relation_classes.get(rel) != "causal":
                 merged.relation_classes[rel] = cls  # causal wins a disagreement
+        merged._superseded_containment.extend(getattr(ir, "_superseded_containment", ()))
+    _restore_workspace_containment(merged)
     return merged
 
 
@@ -433,6 +441,26 @@ def _bound_edge(
     """edge with its source bound (_bound_source) and its target (_bound_endpoint)."""
     u, v, rel = edge
     return _bound_source(owners, resolver, u), _bound_endpoint(owners, resolver, v), rel
+
+
+def _restore_workspace_containment(ir: GraphIR) -> None:
+    """A locally superseded edge survives if no workspace-bound edge replaces it."""
+    if not ir._superseded_containment:
+        return
+    owners = _name_owners(ir)
+    resolver = _unique_owners(owners)
+    if len(resolver) == len(owners):  # no new ambiguity can undo local supersession
+        return
+    pairs = {
+        (min(u, v), max(u, v))
+        for u, v, _ in (_bound_edge(owners, resolver, edge) for edge in ir.edges)
+    }
+    for edge in ir._superseded_containment:
+        u, v, _ = edge
+        pair = min(u, v), max(u, v)
+        if pair not in pairs:
+            ir.edges.append(edge)
+            pairs.add(pair)
 
 
 def _bound_source(owners: Container[str], resolver: dict[str, str], source: str) -> str:

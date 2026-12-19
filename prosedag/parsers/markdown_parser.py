@@ -678,19 +678,19 @@ class _ScopeStack:
         ):
             self.stack.pop()
 
-    def on_document_end(self) -> list[tuple[str, str, str]]:
+    def on_document_end(self, ir: GraphIR) -> None:
         """Commit the containment candidates (S9 [supersession]).
 
         Nothing is committed earlier: a citation later in the document can still
         supersede a candidate, so the check runs once every citation is known.
         """
-        emitted = [
-            (c.parent_id, c.child_id, c.relation)
-            for c in self.pending
-            if (c.parent_id, c.child_id) not in self.explicit_pairs
-        ]
+        for c in self.pending:
+            edge = c.parent_id, c.child_id, c.relation
+            if (c.parent_id, c.child_id) in self.explicit_pairs:
+                ir._superseded_containment.append(edge)
+            else:
+                ir.edges.append(edge)
         self.pending = []
-        return emitted
 
 
 # ---------------------------------------------------------------------------
@@ -1875,7 +1875,7 @@ class _DocumentWalker:
         check_alias_collisions(self.declared)
 
         # Flush remaining candidates at EOF (S8 [scope-stack])
-        ir.edges.extend(scope.on_document_end())
+        scope.on_document_end(ir)
 
         # Populate structural index on NodeAttr (S15 [data-model])
         children_map: dict[str, list[str]] = {}

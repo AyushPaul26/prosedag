@@ -791,6 +791,33 @@ def test_ambiguous_alias_citation_fails_check(
 
 
 @pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
+@pytest.mark.parametrize(("other_alias", "canonical_citation"), [
+    ("@OTHER", ""),
+    ("@X", ""),
+    ("@X", " [-> @decision:d (threatens)]"),
+])
+def test_workspace_supersession_requires_a_bound_edge(
+    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path,
+    other_alias: str, canonical_citation: str,
+) -> None:
+    (tmp_path / "a.md").write_text(
+        "**Decision (D) [@X]:** d.\n\n"
+        f"- **Risk (R):** r [-> @X (threatens)].{canonical_citation}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "b.md").write_text(
+        f"**Claim (Other) [{other_alias}]:** o.\n", encoding="utf-8",
+    )
+    edges = run(str(tmp_path), "edges").stdout
+    restored = other_alias == "@X" and not canonical_citation
+    assert ("--(threatened_by)--> @risk:r" in edges) is restored
+    assert ("--(threatens)--> @X" in edges) is (other_alias == "@X")
+    report = json.loads(run(str(tmp_path), "check", "--json").stdout)
+    assert report["orphans"] == ["@claim:other"]
+    assert ("@X" in report["ambiguous_targets"]) is (other_alias == "@X")
+
+
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [

@@ -66,6 +66,12 @@ class GraphIR:
     )  # F6 [cross-boundary-edge] subset of edges
     relation_classes: dict[str, str] = field(default_factory=dict)  # relation → causal | flow
 
+    # The built-in parser keeps locally superseded containment edges so a
+    # subsequent workspace merge can reconsider an alias that became ambiguous.
+    _superseded_containment: list[tuple[str, str, str]] = field(
+        default_factory=list, repr=False, compare=False
+    )
+
     def to_json(self) -> str:
         return json.dumps(
             {
@@ -216,6 +222,8 @@ def merge(irs: list[GraphIR]) -> GraphIR:
         for rel, cls in _relation_classes(ir).items():
             if merged.relation_classes.get(rel) != "causal":
                 merged.relation_classes[rel] = cls  # causal wins a disagreement
+        merged._superseded_containment.extend(getattr(ir, "_superseded_containment", ()))
+    _restore_workspace_containment(merged)
     return merged
 
 @dataclass
@@ -388,6 +396,25 @@ def _bound_edge(
     """edge with its source bound (_bound_source) and its target (_bound_endpoint)."""
     u, v, rel = edge
     return _bound_source(owners, resolver, u), _bound_endpoint(owners, resolver, v), rel
+
+def _restore_workspace_containment(ir: GraphIR) -> None:
+    """A locally superseded edge survives if no workspace-bound edge replaces it."""
+    if not ir._superseded_containment:
+        return
+    owners = _name_owners(ir)
+    resolver = _unique_owners(owners)
+    if len(resolver) == len(owners):  # no new ambiguity can undo local supersession
+        return
+    pairs = {
+        (min(u, v), max(u, v))
+        for u, v, _ in (_bound_edge(owners, resolver, edge) for edge in ir.edges)
+    }
+    for edge in ir._superseded_containment:
+        u, v, _ = edge
+        pair = min(u, v), max(u, v)
+        if pair not in pairs:
+            ir.edges.append(edge)
+            pairs.add(pair)
 
 def _bound_source(owners: Container[str], resolver: dict[str, str], source: str) -> str:
     """source bound when it names a declared node, else its written form, stripped.
@@ -1268,19 +1295,19 @@ class _ScopeStack:
         ):
             self.stack.pop()
 
-    def on_document_end(self) -> list[tuple[str, str, str]]:
+    def on_document_end(self, ir: GraphIR) -> None:
         """Commit the containment candidates (S9 [supersession]).
 
         Nothing is committed earlier: a citation later in the document can still
         supersede a candidate, so the check runs once every citation is known.
         """
-        emitted = [
-            (c.parent_id, c.child_id, c.relation)
-            for c in self.pending
-            if (c.parent_id, c.child_id) not in self.explicit_pairs
-        ]
+        for c in self.pending:
+            edge = c.parent_id, c.child_id, c.relation
+            if (c.parent_id, c.child_id) in self.explicit_pairs:
+                ir._superseded_containment.append(edge)
+            else:
+                ir.edges.append(edge)
         self.pending = []
-        return emitted
 
 # ---------------------------------------------------------------------------
 # AST Extraction Grammars (S4 [header-grammar], S6 [citation-grammar], S7 [edge-block-grammar])
@@ -2412,7 +2439,7 @@ class _DocumentWalker:
         check_alias_collisions(self.declared)
 
         # Flush remaining candidates at EOF (S8 [scope-stack])
-        ir.edges.extend(scope.on_document_end())
+        scope.on_document_end(ir)
 
         # Populate structural index on NodeAttr (S15 [data-model])
         children_map: dict[str, list[str]] = {}

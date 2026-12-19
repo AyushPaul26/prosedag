@@ -27,6 +27,7 @@ class GraphIR:
     refs:  Dict[str, List[Tuple[int, str]]]   # citation_target → [(line, source_node)]
     cross_edges: List[Tuple[str, str, str]]   # the subset of edges written as F6 [cross-boundary-edge] blocks
     relation_classes: Dict[str, str]          # relation → "causal" or "flow" (S17 [causal-acyclicity]); unnamed = causal
+    _superseded_containment: List[Tuple[str, str, str]]  # internal to the default parser; omitted from JSON
 ```
 
 `nodes` and `edges` are the only required fields. The engine reads them and `relation_classes`, which is optional: an IR without it has only causal edges. `attrs`, `refs` and `cross_edges` may be left empty or omitted. A parser that wants flow edges fills `relation_classes` from its own config; cycle checks, `chain` and topological order then ignore the edges whose relation it classes `flow` (S17 [causal-acyclicity]). `attrs` is populated by the parser for human-readable CLI output — a minimal parser can leave it empty. `refs` is the citation index: every inline citation, `[ref: target]` (the reference form, which adds no edge), the older untyped arrow `[→ target]` (same meaning; `lint` hints toward `[ref:]`) and typed `[→ target (rel)]`, records its target there. A `[ref:]` or untyped citation creates no edge; a typed one also adds an edge to `edges`. Cross-boundary blocks are not recorded in `refs`.
