@@ -11,6 +11,8 @@ Enforces:
 import ast
 import functools
 import pathlib
+import shutil
+import subprocess
 
 import pytest
 
@@ -21,8 +23,14 @@ _EXCLUDED_PARTS = {
     "site-packages", ".pytest_cache", ".mypy_cache", ".ruff_cache",
     ".tox", "build", "dist",
 }
+# Only these project directories are scanned; Python files elsewhere in the checkout are
+# not. tests/meta/test_unicode_hygiene.py imports this list.
+# test_discovery_covers_every_tracked_python_file checks that no tracked file is missed.
+_PYTHON_ROOTS = ("prosedag", "scripts", "standalone", "tests")
 _ALL_PYTHON_MODULES = sorted(
-    p for p in _REPO_ROOT.rglob("*.py")
+    p
+    for root in _PYTHON_ROOTS
+    for p in (_REPO_ROOT / root).rglob("*.py")
     if not any(part in _EXCLUDED_PARTS or part.endswith(".egg-info") for part in p.parts)
 )
 
@@ -39,6 +47,31 @@ def _parse_file_cached(fpath: pathlib.Path) -> ast.AST:
 def test_discovery_is_non_empty() -> None:
     assert len(_ALL_PYTHON_MODULES) >= 15, (
         f"Expected at least 15 project Python files, found {len(_ALL_PYTHON_MODULES)}"
+    )
+
+
+def test_discovery_covers_every_tracked_python_file() -> None:
+    """Every tracked .py file is in _ALL_PYTHON_MODULES (one way: untracked files may be
+    scanned or not, depending on where they are)."""
+    git = shutil.which("git")
+    if git is None or not (_REPO_ROOT / ".git").exists():
+        pytest.skip(
+            "no git binary, or no .git such as a source tarball: tracked files cannot be listed"
+        )
+    run = subprocess.run(
+        [git, "-C", str(_REPO_ROOT), "ls-files", "-z", "--", "*.py"],
+        capture_output=True, text=True, check=False,
+    )
+    if run.returncode != 0:
+        pytest.fail(f"git ls-files exited {run.returncode}: {run.stderr.strip()}")
+    tracked = {_REPO_ROOT / name for name in run.stdout.split("\0") if name}
+    assert pathlib.Path(__file__).resolve() in tracked, (
+        f"git ls-files did not list this file; got {len(tracked)} path(s)"
+    )
+    missed = sorted(str(p.relative_to(_REPO_ROOT)) for p in tracked - set(_ALL_PYTHON_MODULES))
+    assert not missed, (
+        "tracked Python file(s) not audited (outside _PYTHON_ROOTS, excluded, or missing "
+        f"on disk): {missed}"
     )
 
 
@@ -199,14 +232,9 @@ def test_no_type_error_reraise(fpath: pathlib.Path) -> None:
 # Check 3: R4 [internal-invariants] - Test graphs come from the validated path
 # ---------------------------------------------------------------------------
 
-# Tests of the engine.build() contract itself (H12a) may build parse output.
-_BUILD_CONTRACT_TESTS = {
-    "test_build_binds_parse_output_aliases",
-    "test_build_leaves_ambiguous_alias_unbound",
-    "test_validate_workspace_does_not_modify_ir",
-}
+_TEST_DIRS = (_REPO_ROOT / "tests", _REPO_ROOT / "tests" / "meta")
 _TEST_MODULES = [
-    p for p in _ALL_PYTHON_MODULES if p.parent.name in ("tests", "meta") and p.name.startswith("test_")
+    p for p in _ALL_PYTHON_MODULES if p.parent in _TEST_DIRS and p.name.startswith("test_")
 ]
 
 
@@ -225,8 +253,6 @@ def _audit_build_on_parse_output(tree: ast.AST) -> list[str]:
     violations: list[str] = []
     for fn in ast.walk(tree):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        if fn.name in _BUILD_CONTRACT_TESTS:
             continue
         parsed = {
             t.id
