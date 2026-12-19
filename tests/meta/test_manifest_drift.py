@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import re
 from typing import Any
 
 from prosedag.cli._manifest import COMMANDS, GLOBAL_FLAGS, NOTES
@@ -199,15 +200,31 @@ def test_canary_detects_an_unstated_parser_option() -> None:
         assert _unstated(COMMANDS, GLOBAL_FLAGS, parser), command
 
 
+def _lists_key(entry: str, key: str) -> bool:
+    """Whether entry lists key by name, as `key,` or `key:`. A substring test passes
+    `edges` inside `cross_edges`, and a whole-word test passes it in the prose
+    "the edges written"."""
+    return re.search(rf"(?<![\w-]){re.escape(key)}(?=[:,])", entry) is not None
+
+
+_EXPORT_JSON = next(c for c in COMMANDS if c["name"] == "export")["output"]["json"]
+
+
 def test_export_json_entry_names_every_graphir_key() -> None:
     """H13b: the manifest export json entry lists every key of GraphIR.to_json()."""
     import json
 
     from prosedag.ir import GraphIR
 
-    entry = next(c for c in COMMANDS if c["name"] == "export")["output"]["json"]
     for key in json.loads(GraphIR().to_json()):
-        assert key in entry, key
+        assert _lists_key(_EXPORT_JSON, key), key
+
+
+def test_canary_export_entry_without_a_listed_key_fires() -> None:
+    """The entry with `edges, ` removed still holds `cross_edges` and "the edges written"."""
+    assert _lists_key(_EXPORT_JSON, "edges")
+    assert "edges, " in _EXPORT_JSON
+    assert not _lists_key(_EXPORT_JSON.replace("edges, ", "", 1), "edges")
 
 
 def test_lint_note_names_the_alias_tag_shapes_after_the_topic() -> None:

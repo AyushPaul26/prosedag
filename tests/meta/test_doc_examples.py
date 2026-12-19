@@ -38,8 +38,12 @@ sys.path.insert(0, str(_REPO_ROOT / "scripts"))
 
 from conformance_reader import SpecFormatError, group_fence_lines  # noqa: E402
 
+# A fence may be indented (inside a list item, as in docs/syntax_reference.md); its
+# body is read with the fence's indent removed, and only a fence at that indent (plus
+# up to 3 spaces) closes it. Fences are expected to be space-indented: tabs are not expanded.
 _FENCE = re.compile(
-    r"^(?P<fence>`{3,}|~{3,})(?:markdown|md)[ \t]*\r?\n(?P<body>.*?)^(?P=fence)[ \t]*$",
+    r"^(?P<indent>[ \t]*)(?P<fence>`{3,}|~{3,})(?:markdown|md)[ \t]*\r?\n"
+    r"(?P<body>.*?)^(?P=indent)[ ]{0,3}(?P=fence)[ \t]*$",
     re.MULTILINE | re.DOTALL,
 )
 _ANNOTATION = re.compile(r"^<!--\s*example:\s*(?P<spec>.*?)\s*-->$")
@@ -87,6 +91,13 @@ def _conformance_lines(text: str) -> frozenset[int]:
         return frozenset()
 
 
+def _dedent(body: str, width: int) -> str:
+    """body with up to width leading blanks removed from each line."""
+    return "".join(
+        line[min(width, len(line) - len(line.lstrip(" \t"))) :] for line in body.splitlines(True)
+    )
+
+
 def _extract_examples(text: str, source: str, skip_groups: bool = False) -> list[Example]:
     text = text.replace("\r\n", "\n")
     skip = _conformance_lines(text) if skip_groups else frozenset()
@@ -99,7 +110,7 @@ def _extract_examples(text: str, source: str, skip_groups: bool = False) -> list
                 source=source,
                 ordinal=ordinal,
                 line=text[: m.start()].count("\n") + 1,
-                body=m.group("body"),
+                body=_dedent(m.group("body"), len(m.group("indent"))),
                 kind=kind,
                 nodes=nodes,
                 edges=edges,
@@ -191,6 +202,25 @@ def test_doc_examples_canary(tmp_path: Path) -> None:
     assert results[3] is None  # fragment with a ref passes
     assert results[4] is None  # exact counts match
     assert results[5] is not None and "unknown annotation" in results[5]
+
+
+def test_indented_fence_canary(tmp_path: Path) -> None:
+    """A fence inside a list item is extracted, its body without the fence's indent."""
+    text = (
+        "* **Aliases:** declared after the topic:\n"
+        "  ```markdown\n"
+        "  **Claim (Nested):** In a list item.\n"
+        "    Indented deeper.\n"
+        "  ```\n"
+        "  Prose after.\n"
+    )
+    (example,) = _extract_examples(text, "canary.md")
+    assert example.line == 2
+    assert example.body == "**Claim (Nested):** In a list item.\n  Indented deeper.\n"
+    assert _check(example, tmp_path) is None
+    # A fence indented deeper than the opener's indent plus 3 spaces does not close it.
+    deeper = "* Item:\n  ```markdown\n  A.\n        ```\n  B.\n  ```\n"
+    assert [e.body for e in _extract_examples(deeper, "canary.md")] == ["A.\n      ```\nB.\n"]
 
 
 def test_no_lint_warnings_check_ignores_hints_and_counts_warnings(tmp_path: Path) -> None:

@@ -132,9 +132,9 @@ _SCANNED_DOCS = [_README] + [
     p for p in sorted((_REPO_ROOT / "docs").glob("*.md")) if p.name != "roadmap.md"
 ]
 
-_CODE = re.compile(r"\b[EW]_[A-Z][A-Z0-9_]*\b")
+_CODE = re.compile(r"\b[EWH]_[A-Z][A-Z0-9_]*\b")
 # | `E_CYCLE` | emitted | ...: a row of the spec's diagnostics table.
-_CODE_ROW = re.compile(r"^\|\s*`([EW]_[A-Z][A-Z0-9_]*)`\s*\|", re.M)
+_CODE_ROW = re.compile(r"^\|\s*`([EWH]_[A-Z][A-Z0-9_]*)`\s*\|", re.M)
 # **F6 [`cross-boundary-edge`]**: a form definition in the spec.
 _FORM_DEFINITION = re.compile(r"\*\*(F\d+) \[`([a-z0-9-]+)`\]\*\*")
 # A fence: a backtick fence's info string holds no backtick, so '```a``` is a span.'
@@ -896,6 +896,13 @@ def test_spec_ebnf_rules_are_defined_once_and_quoted_as_defined() -> None:
 def test_canary_unknown_code_fires() -> None:
     doc = "A cycle is `E_CYCLE`; a typo is `W_NO_SUCH_CODE`."
     assert _unknown_codes(doc, _SPEC_TEXT) == ["W_NO_SUCH_CODE"]
+
+
+def test_canary_hint_code_is_checked_like_other_codes() -> None:
+    """An H_ hint code is checked against the spec 7.1 table, as E_ and W_ codes are."""
+    assert "H_UNTYPED_ARROW" in _table_codes(_SPEC_TEXT)
+    assert _unknown_codes("`H_UNTYPED_ARROW`", _SPEC_TEXT) == []
+    assert _unknown_codes("`H_NO_SUCH_HINT`", _SPEC_TEXT) == ["H_NO_SUCH_HINT"]
 
 
 def test_canary_code_without_table_row_fires() -> None:
