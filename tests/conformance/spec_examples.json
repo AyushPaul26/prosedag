@@ -9107,6 +9107,524 @@
     {
       "config": null,
       "expected": {
+        "check": [
+          "E_ORPHAN_NODE",
+          "E_ORPHAN_NODE"
+        ],
+        "edges": [],
+        "lint": [],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          },
+          "@decision:d": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "D",
+            "type": "Decision"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "**Claim (A):** a.\n\n**Decision (D):** d.\n\n> Syntax: `\n> [edge: supports] -> @claim:a\n> [meta: status] leaked\n> `\n"
+      },
+      "id": "code-fence-isolation-13",
+      "line": 198,
+      "rule": "FR6 code-fence-isolation",
+      "source": "docs/conformance/code-fence-isolation.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [
+          "E_ORPHAN_NODE",
+          "E_ORPHAN_NODE"
+        ],
+        "edges": [],
+        "lint": [],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          },
+          "@decision:d": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "D",
+            "type": "Decision"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "**Claim (A):** a.\n\n**Decision (D):** d.\n\n> Note <!--\n> [edge: supports] -> @claim:a\n> [meta: status] leaked\n> -->\n"
+      },
+      "id": "code-fence-isolation-14",
+      "line": 221,
+      "rule": "FR6 code-fence-isolation",
+      "source": "docs/conformance/code-fence-isolation.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [
+          "E_ORPHAN_NODE",
+          "E_ORPHAN_NODE"
+        ],
+        "edges": [],
+        "lint": [],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          },
+          "@decision:d": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "D",
+            "type": "Decision"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "**Claim (A):** a.\n\n**Decision (D):** d.\n\n> See [the guide](https://example.com \"\n> [edge: supports] -> @claim:a\n> [meta: status] leaked\n> \").\n"
+      },
+      "id": "code-fence-isolation-15",
+      "line": 244,
+      "rule": "FR6 code-fence-isolation",
+      "source": "docs/conformance/code-fence-isolation.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [
+          "E_ORPHAN_NODE"
+        ],
+        "edges": [],
+        "lint": [],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "**Claim (A):** The edge syntax is `\n[edge: supports] -> @claim:a\n` and metadata is <!--\n[meta: owner] bob\n-->.\n"
+      },
+      "id": "code-fence-isolation-16",
+      "line": 267,
+      "rule": "FR6 code-fence-isolation",
+      "source": "docs/conformance/code-fence-isolation.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [],
+        "edges": [
+          [
+            "@decision:d",
+            "@claim:a",
+            "supports"
+          ]
+        ],
+        "lint": [
+          "W_MALFORMED_EDGE"
+        ],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          },
+          "@decision:d": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {
+              "status": "open"
+            },
+            "parent": null,
+            "qualifier": null,
+            "topic": "D",
+            "type": "Decision"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "**Claim (A):** a.\n\n**Decision (D):** d.\n\n> Syntax: `x\n> y`\n> [edge: supports] -> @claim:a\n> [meta: status] open\n"
+      },
+      "id": "code-fence-isolation-17",
+      "line": 286,
+      "rule": "FR6 code-fence-isolation",
+      "source": "docs/conformance/code-fence-isolation.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [],
+        "edges": [
+          [
+            "@decision:d",
+            "@claim:a",
+            "supports"
+          ]
+        ],
+        "lint": [
+          "W_MALFORMED_EDGE",
+          "W_MALFORMED_EDGE"
+        ],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          },
+          "@decision:d": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "D",
+            "type": "Decision"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "**Claim (A):** a.\n\n**Decision (D):** d.\n\n> [the edge\n> [edge: supports] -> @claim:a\n> ](https://example.com)\n"
+      },
+      "id": "code-fence-isolation-18",
+      "line": 310,
+      "rule": "FR6 code-fence-isolation",
+      "source": "docs/conformance/code-fence-isolation.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [],
+        "edges": [
+          [
+            "@decision:d",
+            "@claim:a",
+            "supports"
+          ]
+        ],
+        "lint": [
+          "W_MALFORMED_EDGE"
+        ],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          },
+          "@decision:d": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "D",
+            "type": "Decision"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "**Claim (A):** a.\n\n**Decision (D):** d.\n\n> Syntax\\\n> [edge: supports] -> @claim:a\n"
+      },
+      "id": "code-fence-isolation-19",
+      "line": 333,
+      "rule": "FR6 code-fence-isolation",
+      "source": "docs/conformance/code-fence-isolation.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [],
+        "edges": [
+          [
+            "@decision:d",
+            "@claim:a",
+            "supports"
+          ]
+        ],
+        "lint": [
+          "W_MALFORMED_EDGE"
+        ],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          },
+          "@decision:d": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "D",
+            "type": "Decision"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "**Claim (A):** a.\n\n**Decision (D):** d.\n\n> Syntax  \n> [edge: supports] -> @claim:a\n"
+      },
+      "id": "code-fence-isolation-20",
+      "line": 355,
+      "rule": "FR6 code-fence-isolation",
+      "source": "docs/conformance/code-fence-isolation.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [],
+        "edges": [
+          [
+            "@decision:d",
+            "@claim:a",
+            "supports"
+          ]
+        ],
+        "lint": [
+          "W_MALFORMED_EDGE",
+          "W_MALFORMED_EDGE"
+        ],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          },
+          "@decision:d": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "D",
+            "type": "Decision"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "**Claim (A):** a.\n\n**Decision (D):** d.\n\n> See [the guide](https://example.com\n> [edge:supports]->@claim:a\n> )\n"
+      },
+      "id": "code-fence-isolation-21",
+      "line": 377,
+      "rule": "FR6 code-fence-isolation",
+      "source": "docs/conformance/code-fence-isolation.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [
+          "E_ORPHAN_NODE",
+          "E_ORPHAN_NODE"
+        ],
+        "edges": [],
+        "lint": [],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          },
+          "@decision:d": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "D",
+            "type": "Decision"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "**Claim (A):** a.\n\n**Decision (D):** d.\n\n> ![the\n> [edge: supports] -> @claim:a\n> [meta: status] leaked\n> ][fig]\n\n[fig]: fig.png\n"
+      },
+      "id": "code-fence-isolation-22",
+      "line": 400,
+      "rule": "FR6 code-fence-isolation",
+      "source": "docs/conformance/code-fence-isolation.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [
+          "E_ORPHAN_NODE"
+        ],
+        "edges": [],
+        "lint": [],
+        "nodes": {
+          "@decision:d": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {
+              "cmd": "`make"
+            },
+            "parent": null,
+            "qualifier": null,
+            "topic": "D",
+            "type": "Decision"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "**Decision (D):** d.\n\n> [meta: cmd] `make\n> [meta: owner] bob`\n"
+      },
+      "id": "code-fence-isolation-23",
+      "line": 425,
+      "rule": "FR6 code-fence-isolation",
+      "source": "docs/conformance/code-fence-isolation.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [
+          "E_ORPHAN_NODE",
+          "E_ORPHAN_NODE"
+        ],
+        "edges": [],
+        "lint": [],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          },
+          "@decision:d": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "D",
+            "type": "Decision"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "**Claim (A):** a.\n\n**Decision (D):** d.\n\n> See [a](\n> [meta:k]v)\n"
+      },
+      "id": "code-fence-isolation-24",
+      "line": 443,
+      "rule": "FR6 code-fence-isolation",
+      "source": "docs/conformance/code-fence-isolation.md"
+    },
+    {
+      "config": null,
+      "expected": {
+        "check": [
+          "E_ORPHAN_NODE",
+          "E_ORPHAN_NODE"
+        ],
+        "edges": [],
+        "lint": [],
+        "nodes": {
+          "@claim:a": {
+            "aliases": [],
+            "line": 1,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "A",
+            "type": "Claim"
+          },
+          "@decision:d": {
+            "aliases": [],
+            "line": 3,
+            "metadata": {},
+            "parent": null,
+            "qualifier": null,
+            "topic": "D",
+            "type": "Decision"
+          }
+        },
+        "refs": {}
+      },
+      "files": {
+        "example.md": "**Claim (A):** a.\n\n**Decision (D):** d.\n\n> x <a title=\n> [meta:k] v>\n"
+      },
+      "id": "code-fence-isolation-25",
+      "line": 464,
+      "rule": "FR6 code-fence-isolation",
+      "source": "docs/conformance/code-fence-isolation.md"
+    },
+    {
+      "config": null,
+      "expected": {
         "check": [],
         "edges": [],
         "lint": [],

@@ -192,3 +192,290 @@ A citation inside a fence is inert, so no relation warning is given for it (FR6 
   "nodes": {}
 }
 ```
+
+An F6 and an F7 line inside a code span that spans lines of a blockquote paragraph are literal text: no edge, no metadata, and lint reports nothing about them or about the span's lines (FR6 [code-fence-isolation], rule 2; S7 [edge-block-grammar]; S18 [metadata-grammar]). Such a line starts inside the span, so it is no line of its own.
+
+```markdown
+**Claim (A):** a.
+
+**Decision (D):** d.
+
+> Syntax: `
+> [edge: supports] -> @claim:a
+> [meta: status] leaked
+> `
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 1},
+    "@decision:d": {"type": "Decision", "topic": "D", "line": 3}
+  },
+  "check": ["E_ORPHAN_NODE", "E_ORPHAN_NODE"]
+}
+```
+
+An F6 and an F7 line inside an HTML comment that spans lines of a blockquote paragraph are literal text: no edge, no metadata and no warning (FR6 [code-fence-isolation], rule 4).
+
+```markdown
+**Claim (A):** a.
+
+**Decision (D):** d.
+
+> Note <!--
+> [edge: supports] -> @claim:a
+> [meta: status] leaked
+> -->
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 1},
+    "@decision:d": {"type": "Decision", "topic": "D", "line": 3}
+  },
+  "check": ["E_ORPHAN_NODE", "E_ORPHAN_NODE"]
+}
+```
+
+An F6 and an F7 line inside a link title that spans lines of a blockquote paragraph are literal text: no edge, no metadata and no warning (FR6 [code-fence-isolation], rule 4).
+
+```markdown
+**Claim (A):** a.
+
+**Decision (D):** d.
+
+> See [the guide](https://example.com "
+> [edge: supports] -> @claim:a
+> [meta: status] leaked
+> ").
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 1},
+    "@decision:d": {"type": "Decision", "topic": "D", "line": 3}
+  },
+  "check": ["E_ORPHAN_NODE", "E_ORPHAN_NODE"]
+}
+```
+
+In a plain paragraph, an `[edge:` line inside a code span and a `[meta:` line inside an HTML comment are literal text, so lint does not report them as edge or metadata lines outside a blockquote (FR6 [code-fence-isolation], rules 2 and 4; S7 [edge-block-grammar]; S18 [metadata-grammar]).
+
+```markdown
+**Claim (A):** The edge syntax is `
+[edge: supports] -> @claim:a
+` and metadata is <!--
+[meta: owner] bob
+-->.
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 1}
+  },
+  "check": ["E_ORPHAN_NODE"]
+}
+```
+
+A code span that spans lines leaves the lines after its close live: the F6 and F7 lines after it give their edge and metadata. The line the span opens on is prose beside an edge line, `W_MALFORMED_EDGE`, and the line it closes on is an inert line, with no warning (FR6 [code-fence-isolation], rule 2; S7 [edge-block-grammar]).
+
+```markdown
+**Claim (A):** a.
+
+**Decision (D):** d.
+
+> Syntax: `x
+> y`
+> [edge: supports] -> @claim:a
+> [meta: status] open
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 1},
+    "@decision:d": {"type": "Decision", "topic": "D", "metadata": {"status": "open"}, "line": 3}
+  },
+  "edges": [["@decision:d", "@claim:a", "supports"]],
+  "lint": ["W_MALFORMED_EDGE"]
+}
+```
+
+Link text is prose, not an inert construct, so an F6 line inside link text that spans lines of a blockquote paragraph still gives its edge, and the link's other lines are prose beside an edge line (FR6 [code-fence-isolation], rule 4; S7 [edge-block-grammar]).
+
+```markdown
+**Claim (A):** a.
+
+**Decision (D):** d.
+
+> [the edge
+> [edge: supports] -> @claim:a
+> ](https://example.com)
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 1},
+    "@decision:d": {"type": "Decision", "topic": "D", "line": 3}
+  },
+  "edges": [["@decision:d", "@claim:a", "supports"]],
+  "lint": ["W_MALFORMED_EDGE", "W_MALFORMED_EDGE"]
+}
+```
+
+A backslash hard break is a line break of the prose, so the F6 line after it gives its edge, and the line before it is prose beside an edge line (FR6 [code-fence-isolation]; S7 [edge-block-grammar]).
+
+```markdown
+**Claim (A):** a.
+
+**Decision (D):** d.
+
+> Syntax\
+> [edge: supports] -> @claim:a
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 1},
+    "@decision:d": {"type": "Decision", "topic": "D", "line": 3}
+  },
+  "edges": [["@decision:d", "@claim:a", "supports"]],
+  "lint": ["W_MALFORMED_EDGE"]
+}
+```
+
+A hard break of two trailing spaces is a line break of the prose, so the F6 line after it gives its edge, and the line before it is prose beside an edge line (FR6 [code-fence-isolation]; S7 [edge-block-grammar]).
+
+```markdown
+**Claim (A):** a.
+
+**Decision (D):** d.
+
+> Syntax  
+> [edge: supports] -> @claim:a
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 1},
+    "@decision:d": {"type": "Decision", "topic": "D", "line": 3}
+  },
+  "edges": [["@decision:d", "@claim:a", "supports"]],
+  "lint": ["W_MALFORMED_EDGE"]
+}
+```
+
+A link destination that a newline cuts off makes no link: no destination holds a line break, so the F6 line after it is a line of its own and gives its edge, and the other two lines are prose beside an edge line (FR6 [code-fence-isolation], rule 4; S7 [edge-block-grammar]).
+
+```markdown
+**Claim (A):** a.
+
+**Decision (D):** d.
+
+> See [the guide](https://example.com
+> [edge:supports]->@claim:a
+> )
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 1},
+    "@decision:d": {"type": "Decision", "topic": "D", "line": 3}
+  },
+  "edges": [["@decision:d", "@claim:a", "supports"]],
+  "lint": ["W_MALFORMED_EDGE", "W_MALFORMED_EDGE"]
+}
+```
+
+An F6 and an F7 line inside the alt text of a reference-style image that spans lines of a blockquote paragraph are literal text: the definition makes the bracket an image, so there is no edge, no metadata and no warning (FR6 [code-fence-isolation], rule 4; S6 [citation-grammar], *Invariant*).
+
+```markdown
+**Claim (A):** a.
+
+**Decision (D):** d.
+
+> ![the
+> [edge: supports] -> @claim:a
+> [meta: status] leaked
+> ][fig]
+
+[fig]: fig.png
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 1},
+    "@decision:d": {"type": "Decision", "topic": "D", "line": 3}
+  },
+  "check": ["E_ORPHAN_NODE", "E_ORPHAN_NODE"]
+}
+```
+
+A backtick in an F7 value opens a code span as CommonMark reads it, and the span runs to the backtick on the next line, so that line is an inert line: `cmd` is set to the value as written, `owner` is not set, and lint reports nothing about the second line (S18 [metadata-grammar] items 1 and 3; S7 [edge-block-grammar]).
+
+```markdown
+**Decision (D):** d.
+
+> [meta: cmd] `make
+> [meta: owner] bob`
+```
+
+```json expected
+{
+  "nodes": {
+    "@decision:d": {"type": "Decision", "topic": "D", "metadata": {"cmd": "`make"}, "line": 1}
+  },
+  "check": ["E_ORPHAN_NODE"]
+}
+```
+
+An inline link's destination may start on the next line, after the `(`. That line starts inside the link's parenthesised part, so it is an inert line: `[meta:k]v` is the destination, and there is no metadata and no warning (FR6 [code-fence-isolation], rule 4; S6 [citation-grammar], *Inert*; S7 [edge-block-grammar]).
+
+```markdown
+**Claim (A):** a.
+
+**Decision (D):** d.
+
+> See [a](
+> [meta:k]v)
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 1},
+    "@decision:d": {"type": "Decision", "topic": "D", "line": 3}
+  },
+  "check": ["E_ORPHAN_NODE", "E_ORPHAN_NODE"]
+}
+```
+
+An unquoted attribute value of an inline HTML tag may start on the next line, after the `=`. That line starts inside the tag, so it is an inert line: there is no metadata and no warning (FR6 [code-fence-isolation], rule 4; S6 [citation-grammar], *Inert*; S7 [edge-block-grammar]).
+
+```markdown
+**Claim (A):** a.
+
+**Decision (D):** d.
+
+> x <a title=
+> [meta:k] v>
+```
+
+```json expected
+{
+  "nodes": {
+    "@claim:a": {"type": "Claim", "topic": "A", "line": 1},
+    "@decision:d": {"type": "Decision", "topic": "D", "line": 3}
+  },
+  "check": ["E_ORPHAN_NODE", "E_ORPHAN_NODE"]
+}
+```
