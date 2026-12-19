@@ -2382,6 +2382,19 @@ class _DocumentWalker:
 
 _LINE_END_RE = re.compile(r"(\r\n?|\n)")
 
+def _read_document(path: Path) -> str:
+    """The text of the document at *path*, decoded as UTF-8 (S14 [immutable-syntax]).
+
+    One leading U+FEFF is an encoding signature and is dropped, so a file an editor
+    saved with a byte-order mark reads like its copy without one; U+FEFF anywhere
+    else, a second leading one included, stays content. parse() and lint() both
+    read through here so the two always see the same text.
+
+    Not the utf-8-sig codec: it decodes the bytes after the mark on their own, so
+    the byte offset of a UnicodeDecodeError would be 3 short of the file's.
+    """
+    return path.read_text(encoding="utf-8").removeprefix("\ufeff")
+
 def _frontmatter_blanked(text: str) -> str:
     """text with its YAML frontmatter, if any, as blank lines, so line numbers stay
     (S14 [immutable-syntax]). The lines are the document's lines as markdown-it
@@ -2408,7 +2421,7 @@ def parse(doc_path: str, config: str | dict | None = None) -> GraphIR:
     known_types: set[str] = set(cfg.get("types", []))
     containment_rules: list[dict[str, str]] = cfg.get("containment_defaults", [])
 
-    raw_text = Path(doc_path).read_text(encoding="utf-8")
+    raw_text = _read_document(Path(doc_path))
 
     raw_text = _frontmatter_blanked(raw_text)
 
@@ -2606,7 +2619,7 @@ def lint(doc_path: str, config: str | dict | None = None) -> list[LintWarning]:
                 file=str(path),
             )
         ]
-    return lint_text(path.read_text(encoding="utf-8"), cfg, file_path=str(path))
+    return lint_text(_read_document(path), cfg, file_path=str(path))
 
 def _edge_line_warnings(
     tok: Token, lazy: set[int], src_lines: list[str], file_path: str

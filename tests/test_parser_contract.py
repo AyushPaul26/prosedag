@@ -2038,3 +2038,73 @@ def test_lead_sentence_drops_a_ref_bracket_as_the_prose_stream_reads_it(tmp_path
     )
     leads = sorted(a.lead_sentence for a in ir.attrs.values())
     assert leads == ["c [ref: @claim:a] z.", "h [ref: @claim:a] z.", "i [ref: @claim:a] z."]
+
+
+# ===========================================================================
+# S14 [immutable-syntax]: a leading U+FEFF is an encoding signature
+# ===========================================================================
+
+_BOM = b"\xef\xbb\xbf"
+
+# (byte-order marks written before the text, text). In the declaration, ATX heading
+# and frontmatter texts the first line changes shape when a U+FEFF starts it, and lint
+# warns at a line number past it, so a mark that reaches the parser or the linter shows
+# in the nodes, edges or warnings. In the two-mark text the second mark must stay, so
+# stripping every leading mark shows the same way.
+_BOM_CASES = [
+    pytest.param(
+        1,
+        "**Claim (Lonely):** cited by nothing.\n"
+        "> [meta: owner] ana\n"
+        "> [meta: owner] bo\n\n"
+        "**Claim (A):** a [-> @claim:b (supports)].\n\n"
+        "**Claim (B):** b [->@claim:a].\n",
+        id="declaration",
+    ),
+    pytest.param(
+        1,
+        "# **Goal (G):** g.\n"
+        "> [meta: owner] ana\n"
+        "> [meta: owner] bo\n\n"
+        "**Claim (X):** x [-> @goal:g (supports)] [->@goal:g].\n",
+        id="atx-heading",
+    ),
+    pytest.param(
+        1,
+        "---\n"
+        'note: "[-> @claim:a (refutes)]"\n'
+        'see: "[->@claim:a]"\n'
+        "---\n\n"
+        "**Claim (A):** a.\n\n"
+        "**Claim (B):** b [->@claim:a].\n",
+        id="frontmatter",
+    ),
+    # Crash check only: a file that holds only a mark parses and lints to nothing
+    # whether or not the mark is removed, so this case cannot detect a bypass.
+    pytest.param(1, "", id="bom-only-crash-check"),
+    pytest.param(
+        2,
+        "**Claim (Lonely):** cited by nothing.\n"
+        "> [meta: owner] ana\n"
+        "> [meta: owner] bo\n\n"
+        "**Claim (A):** a [-> @claim:b (supports)].\n",
+        id="two-boms",
+    ),
+]
+
+
+@pytest.mark.parametrize(("boms", "text"), _BOM_CASES)
+def test_leading_bom_is_dropped_before_parsing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, boms: int, text: str
+) -> None:
+    """One leading U+FEFF is an encoding signature (S14 [immutable-syntax]): the file
+    parses as the text after it, line numbers included. A second one is content."""
+    doc = tmp_path / "doc.md"
+    # No file can hand the parser a leading U+FEFF, so the expected IR is that of the
+    # text itself. It is read before doc exists: a read that misses the patch raises.
+    after_signature = _BOM.decode("utf-8") * (boms - 1) + text
+    with monkeypatch.context() as m:
+        m.setattr(markdown_parser, "_read_document", lambda _path: after_signature)
+        expected = parse(str(doc), _TEST_CONFIG).to_json()
+    doc.write_bytes(_BOM * boms + text.encode("utf-8"))
+    assert parse(str(doc), _TEST_CONFIG).to_json() == expected

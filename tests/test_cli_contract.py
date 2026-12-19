@@ -3659,3 +3659,24 @@ def test_written_targets_falls_back_when_dangling_edge_targets_absent() -> None:
         provenance_mismatches=[],
     )
     assert _written_targets(result) == [["@claim:missing"]]
+
+
+@pytest.mark.parametrize("run", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
+def test_check_reads_a_file_with_a_bom_like_its_copy_without_one(
+    run: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
+) -> None:
+    """Regression: a leading UTF-8 byte-order mark is an encoding signature (S14
+    [immutable-syntax]), so it does not hide the orphan declared on line 1."""
+    text = (
+        b"**Claim (Lonely):** cited by nothing.\n\n"
+        b"**Claim (A):** a [-> @claim:b (supports)].\n\n"
+        b"**Claim (B):** b.\n"
+    )
+    verdicts = []
+    for name, data in (("bom", b"\xef\xbb\xbf" + text), ("plain", text)):
+        (tmp_path / name).mkdir()
+        doc = tmp_path / name / "doc.md"
+        doc.write_bytes(data)
+        proc = run(str(doc), "check", "--json")
+        verdicts.append((proc.returncode, json.loads(proc.stdout)["nodes"]))
+    assert verdicts == [(1, 3), (1, 3)]

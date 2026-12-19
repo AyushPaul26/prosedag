@@ -369,14 +369,19 @@ def test_undecodable_message_gives_a_byte_offset(
     runner: Callable[..., subprocess.CompletedProcess[str]], tmp_path: Path
 ) -> None:
     """Regression (P6-27): the UTF-8 message says 'byte offset' for the 0-based e.start;
-    the 0xff here is the 18th byte."""
-    (tmp_path / "b.md").write_bytes(b"**Claim (A):** a \xff\xfe.\n")
-    for command in (["check"], ["lint"]):
-        proc = runner("b.md", *command, cwd=tmp_path)
-        assert proc.returncode == 1, proc.stdout
-        assert proc.stderr == (
-            "Error: 'b.md' is not UTF-8 text: cannot decode at byte offset 17\n"
-        )
+    the 0xff here is the 18th byte. After a leading byte-order mark the offset still
+    counts from the start of the file, the mark's three bytes included (S14
+    [immutable-syntax])."""
+    body = b"**Claim (A):** a \xff\xfe.\n"
+    (tmp_path / "b.md").write_bytes(body)
+    (tmp_path / "bom.md").write_bytes(b"\xef\xbb\xbf" + body)
+    for name, offset in (("b.md", 17), ("bom.md", 20)):
+        for command in (["check"], ["lint"]):
+            proc = runner(name, *command, cwd=tmp_path)
+            assert proc.returncode == 1, proc.stdout
+            assert proc.stderr == (
+                f"Error: '{name}' is not UTF-8 text: cannot decode at byte offset {offset}\n"
+            )
 
 
 @pytest.mark.parametrize("runner", [_run_package_inproc, _run_amalgam_inproc], ids=["package", "amalgam"])
