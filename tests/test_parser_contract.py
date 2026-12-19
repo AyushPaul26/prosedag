@@ -283,9 +283,30 @@ def test_nested_list_item_containment_and_structural_index(tmp_path: Path) -> No
 
     # Structural index populated (S15 [data-model])
     assert ir.attrs[c_nid].parent_id == p_nid
-    assert c_nid in ir.attrs[p_nid].children_ids
+    assert ir.attrs[p_nid].children_ids == [c_nid]
 
 
+def test_children_ids_is_exact_inverse_of_parent_id(tmp_path: Path) -> None:
+    """S15 [data-model]: `children_ids` lists every node whose `parent_id` is this node, and no other (no order promised)."""
+    ir = _parse_doc(
+        """\
+        * **Decision (Primary Storage):** Storage choice.
+          * **Risk (Memory Preallocation):** May exhaust virtual address space.
+          * **Risk (Disk Exhaustion):** May fill the volume.
+            * **Evidence (Volume Benchmark):** Measured fill rate.
+          * **Risk (Leader Latency):** May slow re-election.
+    """,
+        tmp_path,
+    )
+    p_nid = "@decision:primary-storage"
+    children = {"@risk:memory-preallocation", "@risk:disk-exhaustion", "@risk:leader-latency"}
+
+    assert set(ir.attrs[p_nid].children_ids) == children
+    assert ir.attrs["@risk:disk-exhaustion"].children_ids == ["@evidence:volume-benchmark"]
+
+    for nid, attr in ir.attrs.items():
+        expected = sorted(c for c, a in ir.attrs.items() if a.parent_id == nid)
+        assert sorted(attr.children_ids) == expected, nid
 
 
 
